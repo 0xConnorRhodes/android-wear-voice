@@ -2,6 +2,17 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Tap to send now returns straight to the watch face
+<2026-11-12 Thu>
+
+Stopping a recording finalizes the clip, hands it to the background
+upload queue, and closes the app at once, so the watch face is back
+with no crown press; the upload finishes on its own. The
+Sending/Sent/Queued status screen is gone with it. The queue itself is
+unchanged, but its state is now invisible: a send waiting for network
+queues silently, and a server-rejected clip no longer announces itself
+on the watch (it stays on disk for diagnosis).
+
 * Send status screen now reports the upload's real outcome
 <2026-11-12 Thu>
 
