@@ -1,0 +1,14 @@
+#+title: wear_voice android app changelog
+
+User-facing changes to the wear_voice Wear OS app. Newest first.
+
+* First version: voice commands from the watch
+<2026-11-12 Thu>
+
+A standalone Wear OS app with one job. Add its complication to the
+watch face; tapping the complication starts recording immediately,
+tapping again stops and sends. The clip goes over HTTPS to the
+configured server, which transcribes it and posts the
+text to the configured destination. If there is no network, the clip queues
+on the watch and sends on its own when a network path returns. A
+recording stops and sends by itself at 10 minutes.
