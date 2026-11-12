@@ -40,7 +40,11 @@ class VoiceComplicationService : SuspendingComplicationDataSourceService() {
                 .build()
         )
             .setMonochromaticImage(
-                MonochromaticImage.Builder(R.drawable.ic_mic).build()
+                MonochromaticImage.Builder(
+                    android.graphics.drawable.Icon.createWithResource(
+                        this, R.drawable.ic_mic
+                    )
+                ).build()
             )
             .setTapAction(tapAction)
             .build()
