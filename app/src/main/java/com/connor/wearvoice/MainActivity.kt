@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -367,7 +366,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                if (event.changes.any { it.changedToUpOrCanceled() }) {
+                                if (event.changes.any { !it.pressed && it.previousPressed }) {
                                     settingsAwaitRelease = false
                                     break
                                 }
