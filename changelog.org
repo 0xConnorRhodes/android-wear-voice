@@ -2,6 +2,20 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Vibration cues for recording start and tap to stop
+<2026-11-12 Thu>
+
+The watch now vibrates when recording starts, so you know it is
+ready to dictate without looking at the screen: one short 60 ms
+pulse. It fires wherever recording actually starts, so both launch
+paths get it, the complication or launcher tap and the long press
+of the recents key when Wear Voice is the default assistant.
+Tapping the screen to stop and send gives a different cue, two
+short 45 ms pulses with a 60 ms gap, so the tap registers by feel
+and the clip is on its way as the watch face comes back. The whole
+flow, long press, dictate, tap to send, now works eyes-free. The
+10-minute auto-stop does not fire the tap cue.
+
 * Can be the watch's default digital assistant
 <2026-11-12 Thu>
 

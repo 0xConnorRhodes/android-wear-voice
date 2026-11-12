@@ -122,6 +122,13 @@ open class MainActivity : ComponentActivity() {
         recorder = rec
         currentClipId = clipId
         currentFile = file
+        // Ready cue: the recorder is actually running, so dictation can
+        // start without looking. This is the one place
+        // recording starts, so every entry point gets the cue: the
+        // complication/launcher launch (MainActivity) and the
+        // ACTION_ASSIST launch (AssistActivity subclasses this
+        // activity and reuses this exact flow).
+        Haptics.recordingStarted(this)
         return true
     }
 
@@ -179,7 +186,14 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // finishing the activity with nothing recorded.
     var recorderLive by remember { mutableStateOf(false) }
 
-    fun finishRecording() {
+    fun finishRecording(fromTap: Boolean = false) {
+        // Stopped cue (tap only): vibrate first, so the feedback says
+        // the tap registered even if the clip then turns out too
+        // short to send. The 10-minute cap reaches this through the
+        // same function but is not a tap, so it does not fire it.
+        if (fromTap) {
+            Haptics.recordingStopped(context)
+        }
         // Stop and send: hand the clip to the upload queue, then close
         // immediately so the watch face comes back while the upload
         // runs in the background. A clip too short to encode drops
@@ -258,7 +272,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
             .fillMaxSize()
             .background(background)
             .clickable(enabled = state is UiState.Recording && recorderLive) {
-                finishRecording()
+                finishRecording(fromTap = true)
             }
             .padding(16.dp),
         contentAlignment = Alignment.Center
