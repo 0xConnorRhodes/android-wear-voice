@@ -65,7 +65,9 @@ internal fun initialUiState(permissionGranted: Boolean): UiState =
  * it is enqueued, and finishing the activity's lone task reveals the
  * watch face underneath.
  */
-class MainActivity : ComponentActivity() {
+// Open so AssistActivity (the ACTION_ASSIST entry point) can reuse
+// this exact recording flow by subclassing; see AssistantServices.kt.
+open class MainActivity : ComponentActivity() {
 
     private var recorder: MediaRecorder? = null
     private var currentClipId: String? = null

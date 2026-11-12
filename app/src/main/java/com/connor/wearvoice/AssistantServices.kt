@@ -60,7 +60,7 @@ private class WearVoiceSession(
  */
 class WearVoiceRecognitionService : RecognitionService() {
     override fun onStartListening(intent: Intent?, callback: Callback?) {
-        callback?.error(ERROR_SERVER)
+        callback?.error(android.speech.SpeechRecognizer.ERROR_SERVER)
     }
 
     override fun onCancel(callback: Callback?) {}
