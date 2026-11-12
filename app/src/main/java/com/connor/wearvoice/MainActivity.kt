@@ -37,12 +37,24 @@ import java.io.File
 /** Longest single recording; at the cap the clip auto-stops and sends. */
 const val MAX_RECORD_MS = 600_000
 
-private sealed interface UiState {
+internal sealed interface UiState {
     data object NeedPermission : UiState
     data object Denied : UiState
     data class Recording(val elapsedMs: Long) : UiState
     data class Error(val message: String) : UiState
 }
+
+/**
+ * The state the very first frame renders. When the mic permission is
+ * already granted the first frame must be the recording screen: the
+ * permission check is a synchronous package-manager lookup, so there
+ * is no reason to paint "Mic permission" while an effect decides.
+ * Seeding NeedPermission and correcting it from a LaunchedEffect put
+ * the gray permission screen on every launch for as long as the first
+ * effect took to run (about half a second on the watch).
+ */
+internal fun initialUiState(permissionGranted: Boolean): UiState =
+    if (permissionGranted) UiState.Recording(0) else UiState.NeedPermission
 
 /**
  * One job: record a voice command and hand it to the upload queue.
@@ -78,7 +90,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    fun startRecording(onError: (String) -> Unit) {
+    /** Starts the recorder; true when it is actually running. */
+    fun startRecording(onError: (String) -> Unit): Boolean {
         val clipId = ClipStore.newClipId()
         val file = ClipStore.fileFor(this, clipId)
         val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -102,11 +115,12 @@ class MainActivity : ComponentActivity() {
             rec.release()
             file.delete()
             onError("Could not start recording")
-            return
+            return false
         }
         recorder = rec
         currentClipId = clipId
         currentFile = file
+        return true
     }
 
     /**
@@ -147,8 +161,21 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun WearVoiceScreen(activity: MainActivity) {
     val context = LocalContext.current
-    var state by remember { mutableStateOf<UiState>(UiState.NeedPermission) }
+    // Read the permission synchronously so the first frame is already
+    // the right screen (see initialUiState). checkSelfPermission is a
+    // local lookup, cheap enough to run during the first composition.
+    val permissionGranted = remember {
+        ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+    var state by remember { mutableStateOf(initialUiState(permissionGranted)) }
     var started by remember { mutableStateOf(false) }
+    // True once the recorder is actually running. The first frame can
+    // already show Recording (permission pre-granted) a moment before
+    // the recorder starts; this keeps a tap landing in that gap from
+    // finishing the activity with nothing recorded.
+    var recorderLive by remember { mutableStateOf(false) }
 
     fun finishRecording() {
         // Stop and send: hand the clip to the upload queue, then close
@@ -164,7 +191,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
 
     fun beginRecording() {
         state = UiState.Recording(0)
-        activity.startRecording { msg -> state = UiState.Error(msg) }
+        recorderLive = activity.startRecording { msg -> state = UiState.Error(msg) }
         activity.setMaxDurationListener {
             // Cap reached: send what we have.
             finishRecording()
@@ -184,10 +211,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
     LaunchedEffect(Unit) {
         if (started) return@LaunchedEffect
         started = true
-        val granted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
+        if (permissionGranted) {
             beginRecording()
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -231,7 +255,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
         modifier = Modifier
             .fillMaxSize()
             .background(background)
-            .clickable(enabled = state is UiState.Recording) {
+            .clickable(enabled = state is UiState.Recording && recorderLive) {
                 finishRecording()
             }
             .padding(16.dp),

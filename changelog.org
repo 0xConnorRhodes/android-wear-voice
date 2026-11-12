@@ -2,6 +2,16 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* No more microphone-permission flash on launch
+<2026-11-12 Thu>
+
+Launching the app used to flash the gray "Mic permission" screen for
+about half a second before recording started, even with the
+microphone permission already granted. The app now checks the
+permission before the first frame is drawn: with the permission in
+hand it goes straight to the recording screen, and the permission
+screen appears only when the permission is actually missing.
+
 * Complication is now a snowflake icon, with no text
 <2026-11-12 Thu>
 
