@@ -1,0 +1,293 @@
+package com.connor.wearvoice
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+/**
+ * Haptics settings (v8). Entered only by completing the hold-to-confirm
+ * circular fill on the recording screen, which discards the recording;
+ * Done finishes the activity, so leaving settings never starts a
+ * recording. Everything here reads and writes the SharedPreferences
+ * patterns in HapticPrefs, and previews play through Haptics.
+ *
+ * [interactive] is false while the finger that completed the hold is
+ * still down (see WearVoiceScreen): rows render but ignore clicks
+ * until that press has been released.
+ */
+
+private val SettingsBackground = Color(0xFF1C1C1E)
+private val SelectedBlue = Color(0xFF7AC7FF)
+
+@Composable
+internal fun SettingsHomeScreen(
+    startPattern: HapticPattern,
+    endPattern: HapticPattern,
+    interactive: Boolean,
+    onOpenCue: (CueKind) -> Unit,
+    onReset: () -> Unit,
+    onDone: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SettingsBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "Settings",
+            style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        SettingsRow(
+            label = CueKind.START.title,
+            summary = "${startPattern.selectionName()} · ${startPattern.describe()}",
+            interactive = interactive,
+            onClick = { onOpenCue(CueKind.START) },
+        )
+        SettingsRow(
+            label = CueKind.END.title,
+            summary = "${endPattern.selectionName()} · ${endPattern.describe()}",
+            interactive = interactive,
+            onClick = { onOpenCue(CueKind.END) },
+        )
+        SettingsRow(
+            label = "Reset defaults",
+            summary = "Back to the v7 cues",
+            interactive = interactive,
+            onClick = onReset,
+        )
+        SettingsRow(
+            label = "Done",
+            summary = "",
+            interactive = interactive,
+            onClick = onDone,
+        )
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    label: String,
+    summary: String,
+    interactive: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = interactive, onClick = onClick)
+            .padding(vertical = 10.dp),
+    ) {
+        Text(text = label, style = MaterialTheme.typography.titleMedium, color = Color.White)
+        if (summary.isNotEmpty()) {
+            Text(text = summary, style = MaterialTheme.typography.bodySmall, color = SelectedBlue)
+        }
+    }
+}
+
+@Composable
+internal fun CueEditorScreen(
+    cue: CueKind,
+    initialPattern: HapticPattern,
+    interactive: Boolean,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    var pattern by remember(cue) { mutableStateOf(initialPattern) }
+
+    fun apply(newPattern: HapticPattern, playPreview: Boolean) {
+        pattern = newPattern
+        HapticPrefs.save(context, cue, newPattern)
+        if (playPreview) Haptics.preview(context, newPattern)
+    }
+
+    // Values the custom steppers show and edit. For an Off pattern the
+    // steppers start from a neutral 1 x 45 ms base: touching any
+    // stepper turns the cue on with the shown values.
+    val customBase = if (pattern.isOff) HapticPattern(1, 45, 60) else pattern
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SettingsBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = cue.title,
+            style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        Text(
+            text = "Now: ${pattern.selectionName()} · ${pattern.describe()}",
+            style = MaterialTheme.typography.bodySmall,
+            color = SelectedBlue,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+
+        // Presets: tapping one selects it, saves it, and plays it.
+        for (preset in HapticPreset.ALL) {
+            val selected = pattern == preset.pattern
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = interactive) { apply(preset.pattern, playPreview = true) }
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = preset.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = if (selected) "●" else preset.pattern.describe(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) SelectedBlue else Color.Gray,
+                )
+            }
+        }
+
+        Text(
+            text = "Custom",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+        )
+        StepperRow(
+            label = "Pulses",
+            value = "${customBase.pulses}",
+            canDecrement = customBase.pulses > 1,
+            canIncrement = customBase.pulses < HapticPattern.MAX_PULSES,
+            interactive = interactive,
+            onStep = { dir ->
+                apply(customBase.copy(pulses = customBase.pulses + dir).clamped(), playPreview = false)
+            },
+        )
+        StepperRow(
+            label = "Length",
+            value = "${customBase.lengthMs} ms",
+            canDecrement = customBase.lengthMs > HapticPattern.LENGTH_MIN_MS,
+            canIncrement = customBase.lengthMs < HapticPattern.LENGTH_MAX_MS,
+            interactive = interactive,
+            onStep = { dir ->
+                apply(
+                    customBase.copy(lengthMs = customBase.lengthMs + dir * HapticPattern.LENGTH_STEP_MS)
+                        .clamped(),
+                    playPreview = false,
+                )
+            },
+        )
+        StepperRow(
+            label = "Gap",
+            value = if (customBase.pulses <= 1) "-" else "${customBase.gapMs} ms",
+            canDecrement = customBase.pulses > 1 && customBase.gapMs > HapticPattern.GAP_MIN_MS,
+            canIncrement = customBase.pulses > 1 && customBase.gapMs < HapticPattern.GAP_MAX_MS,
+            interactive = interactive,
+            onStep = { dir ->
+                apply(
+                    customBase.copy(gapMs = customBase.gapMs + dir * HapticPattern.GAP_STEP_MS)
+                        .clamped(),
+                    playPreview = false,
+                )
+            },
+        )
+        // Adjusting a stepper saves the custom values at once but does
+        // not vibrate on every step; Preview plays exactly what is set.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = interactive) { Haptics.preview(context, pattern) }
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "Preview", style = MaterialTheme.typography.titleMedium, color = SelectedBlue)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = interactive, onClick = onBack)
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = "Back", style = MaterialTheme.typography.titleMedium, color = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun StepperRow(
+    label: String,
+    value: String,
+    canDecrement: Boolean,
+    canIncrement: Boolean,
+    interactive: Boolean,
+    onStep: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepperButton(text = "−", enabled = interactive && canDecrement) { onStep(-1) }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+            StepperButton(text = "+", enabled = interactive && canIncrement) { onStep(1) }
+        }
+    }
+}
+
+@Composable
+private fun StepperButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleLarge,
+            color = if (enabled) SelectedBlue else Color.DarkGray,
+        )
+    }
+}
