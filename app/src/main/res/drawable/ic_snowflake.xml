@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- Abstract snowflake (variant A "Branch"):
+         six stroked arms with two chevron branches each, filled center.
+         Geometry matches the approved mockup. Single color; the watch
+         face tints the monochromatic complication image. -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12.00,10.60 L12.00,2.00 M12.00,7.00 L9.46,5.22 M12.00,7.00 L14.54,5.22 M12.00,4.40 L10.12,3.08 M12.00,4.40 L13.88,3.08 M13.21,11.30 L20.66,7.00 M16.33,9.50 L16.60,6.41 M16.33,9.50 L19.14,10.81 M18.58,8.20 L18.78,5.91 M18.58,8.20 L20.67,9.17 M13.21,12.70 L20.66,17.00 M16.33,14.50 L19.14,13.19 M16.33,14.50 L16.60,17.59 M18.58,15.80 L20.67,14.83 M18.58,15.80 L18.78,18.09 M12.00,13.40 L12.00,22.00 M12.00,17.00 L14.54,18.78 M12.00,17.00 L9.46,18.78 M12.00,19.60 L13.88,20.92 M12.00,19.60 L10.12,20.92 M10.79,12.70 L3.34,17.00 M7.67,14.50 L7.40,17.59 M7.67,14.50 L4.86,13.19 M5.42,15.80 L5.22,18.09 M5.42,15.80 L3.33,14.83 M10.79,11.30 L3.34,7.00 M7.67,9.50 L4.86,10.81 M7.67,9.50 L7.40,6.41 M5.42,8.20 L3.33,9.17 M5.42,8.20 L5.22,5.91" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M10.50,12.00 a1.50,1.50 0 1,0 3.00,0.00 a1.50,1.50 0 1,0 -3.00,0.00 Z" />
+</vector>

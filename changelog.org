@@ -2,6 +2,15 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Complication is now a snowflake icon, with no text
+<2026-11-12 Thu>
+
+The watch-face complication no longer shows a text label beside a
+microphone. It is now an icon-only complication: an abstract snowflake
+(six arms with chevron branches), drawn as a single-color vector the
+watch face tints like the old glyph. The tap behavior is unchanged;
+tapping the snowflake starts a recording exactly as before.
+
 * Tap to send now returns straight to the watch face
 <2026-11-12 Thu>
 
