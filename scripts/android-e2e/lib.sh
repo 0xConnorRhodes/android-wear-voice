@@ -216,6 +216,7 @@ e2e_scroll_to_text() { # TARGET [MAX_TRIES]
         fi
         x1=""; y1=""; x2=""; y2=""
         read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "$target" 2>/dev/null || true)" || true
+        echo "scroll[$i] target=${x1:-?},${y1:-?},${x2:-?},${y2:-?} sb=$sb bottom=$bottom" >&2
         if [ -n "${y2:-}" ] && [ "$y1" -gt "$sb" ] && [ "$y2" -le "$bottom" ]; then
             return 0
         fi
