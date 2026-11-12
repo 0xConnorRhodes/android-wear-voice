@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Haptic cue patterns (v7 shapes, v8 model): cues are data
- * (pulses, length, gap) computed into VibrationEffect waveforms. The
- * defaults must equal the exact v7 cues, presets must match the
- * settings UI list, and custom values must clamp/snap to the stepper
- * grid.
+ * Haptic cue patterns (v8 model, v9 defaults): cues are data
+ * (pulses, length, gap) computed into VibrationEffect waveforms.
+ * Since v9 both defaults are the Double pattern (the end cue's v7
+ * shape), presets must match the settings UI list, and custom
+ * values must clamp/snap to the stepper grid.
  */
 class HapticsPatternTest {
 
@@ -47,18 +47,21 @@ class HapticsPatternTest {
     }
 
     @Test
-    fun defaultsAreExactlyTheV7Cues() {
-        // Start: one 60 ms pulse. End: two 45 ms pulses, 60 ms gap.
+    fun defaultsAreDoubleForBothCues() {
+        // Since v9 both cues default to Double: two 45 ms pulses,
+        // 60 ms gap. (v7/v8 shipped start as one 60 ms pulse.)
         assertArrayEquals(
-            longArrayOf(0, 60),
+            longArrayOf(0, 45, 60, 45),
             HapticPatterns.DEFAULT_START.waveformTimings(),
         )
         assertArrayEquals(
             longArrayOf(0, 45, 60, 45),
             HapticPatterns.DEFAULT_END.waveformTimings(),
         )
-        // The legacy v7 constants still describe the same shapes.
-        assertEquals(HapticPatterns.READY_MS, HapticPatterns.DEFAULT_START.lengthMs)
+        assertEquals(HapticPattern(2, 45, 60), HapticPatterns.DEFAULT_START)
+        assertEquals(HapticPatterns.DEFAULT_START, HapticPatterns.DEFAULT_END)
+        // The derived timing constants describe the same shapes.
+        assertArrayEquals(HapticPatterns.START_TIMINGS, HapticPatterns.DEFAULT_START.waveformTimings())
         assertArrayEquals(HapticPatterns.STOPPED_TIMINGS, HapticPatterns.DEFAULT_END.waveformTimings())
     }
 
@@ -72,9 +75,13 @@ class HapticsPatternTest {
     }
 
     @Test
-    fun defaultCuesAreDistinguishable() {
-        assertTrue(HapticPatterns.DEFAULT_END.totalMs() > HapticPatterns.DEFAULT_START.totalMs())
+    fun defaultCuesAreIdenticalAndSettingsEntryStaysDistinct() {
+        // By design since v9: start and end defaults are the same
+        // Double pattern, so they are NOT distinguishable by default.
+        assertEquals(HapticPatterns.DEFAULT_START.totalMs(), HapticPatterns.DEFAULT_END.totalMs())
+        // The fixed settings-entry triple is still longer and distinct.
         assertTrue(HapticPatterns.SETTINGS_ENTRY.totalMs() > HapticPatterns.DEFAULT_END.totalMs())
+        assertTrue(HapticPatterns.SETTINGS_ENTRY != HapticPatterns.DEFAULT_START)
     }
 
     @Test
@@ -93,7 +100,7 @@ class HapticsPatternTest {
 
     @Test
     fun defaultsMatchPresets() {
-        assertEquals(HapticPreset.MEDIUM, HapticPatterns.DEFAULT_START.matchingPreset())
+        assertEquals(HapticPreset.DOUBLE, HapticPatterns.DEFAULT_START.matchingPreset())
         assertEquals(HapticPreset.DOUBLE, HapticPatterns.DEFAULT_END.matchingPreset())
     }
 
@@ -102,7 +109,7 @@ class HapticsPatternTest {
         val custom = HapticPattern(2, 60, 60)
         assertNull(custom.matchingPreset())
         assertEquals("Custom", custom.selectionName())
-        assertEquals("Medium", HapticPatterns.DEFAULT_START.selectionName())
+        assertEquals("Double", HapticPatterns.DEFAULT_START.selectionName())
     }
 
     @Test

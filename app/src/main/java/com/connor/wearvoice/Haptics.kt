@@ -11,9 +11,11 @@ import android.util.Log
  * Neither moment should need a look at the screen.
  *
  * The start and end cues are user-configurable since v8 (see
- * HapticSettings.kt); the shapes that ship as defaults are exactly the
- * v7 cues:
- * - Recording started (ready to dictate): one 60 ms pulse.
+ * HapticSettings.kt). The shapes that shipped as the v7 cues were a
+ * single 60 ms pulse at start and a double pulse at stop; since v9
+ * BOTH cues default to the Double shape (the preferred default):
+ * - Recording started (ready to dictate): two 45 ms pulses with a
+ *   60 ms gap between them.
  * - Tap to stop registered (clip queued): two 45 ms pulses with a
  *   60 ms gap between them.
  * The settings-entry cue (triple pulse on the hold-to-confirm fill
@@ -23,17 +25,17 @@ import android.util.Log
  * without a vibrator.
  */
 internal object HapticPatterns {
-    /** The v7 ready cue, now the default start pattern. */
-    val DEFAULT_START = HapticPattern(pulses = 1, lengthMs = 60, gapMs = 60)
+    /** Default start pattern: Double since v9 (the v7 cue was 1 x 60 ms). */
+    val DEFAULT_START = HapticPattern(pulses = 2, lengthMs = 45, gapMs = 60)
 
-    /** The v7 stopped cue, now the default end pattern. */
+    /** Default end pattern: Double (the v7 stopped cue, unchanged). */
     val DEFAULT_END = HapticPattern(pulses = 2, lengthMs = 45, gapMs = 60)
 
     /** Fixed settings-entry cue: three 45 ms pulses, 60 ms gaps. */
     val SETTINGS_ENTRY = HapticPattern(pulses = 3, lengthMs = 45, gapMs = 60)
 
-    /** One-shot duration for the default ready cue, in milliseconds. */
-    const val READY_MS = 60L
+    /** Waveform timings for the default start cue. */
+    val START_TIMINGS: LongArray = DEFAULT_START.waveformTimings()
 
     /** Waveform timings for the default stopped cue. */
     val STOPPED_TIMINGS: LongArray = DEFAULT_END.waveformTimings()
@@ -44,12 +46,12 @@ internal object HapticPatterns {
 
 internal object Haptics {
 
-    /** Ready cue: plays the SAVED start pattern (v7 default if unset). */
+    /** Ready cue: plays the SAVED start pattern (Double default if unset). */
     fun recordingStarted(context: Context) {
         play(context, HapticPrefs.load(context, CueKind.START), "recordingStarted")
     }
 
-    /** Stopped cue: plays the SAVED end pattern (v7 default if unset). */
+    /** Stopped cue: plays the SAVED end pattern (Double default if unset). */
     fun recordingStopped(context: Context) {
         play(context, HapticPrefs.load(context, CueKind.END), "recordingStopped")
     }

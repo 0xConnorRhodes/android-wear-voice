@@ -2,6 +2,17 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Start and stop cues both default to Double
+<2026-11-12 Thu>
+
+On a fresh install (or after Reset defaults in Settings), the
+recording-start vibration now defaults to the Double pattern (two
+45 ms pulses with a 60 ms gap), the same as the tap-to-stop cue has
+been since version 7. Double is a good default, so
+both cues now land on it to start with. Either cue can still be
+changed independently in Settings, and any pattern already saved
+is kept: the new default only applies where no pattern was saved.
+
 * Hold to open Settings, and tune the vibration cues
 <2026-11-12 Thu>
 

@@ -78,7 +78,7 @@ internal fun SettingsHomeScreen(
         )
         SettingsRow(
             label = "Reset defaults",
-            summary = "Back to the v7 cues",
+            summary = "Both cues to Double",
             interactive = interactive,
             onClick = onReset,
         )

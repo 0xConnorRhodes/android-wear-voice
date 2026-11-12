@@ -100,7 +100,8 @@ internal data class HapticPreset(val name: String, val pattern: HapticPattern) {
  * Persistence for the two configurable cues: plain SharedPreferences,
  * no new permissions, no database. Keys are per cue
  * (start_pulses / start_length_ms / start_gap_ms, end_*); a cue with no
- * saved pulses key falls back to its v7 default. Saving a pattern is
+ * saved pulses key falls back to its default (Double for both cues
+ * since v9). Saving a pattern is
  * the whole selection model: the settings UI derives preset-vs-custom
  * from the saved values (see HapticPattern.matchingPreset).
  */
@@ -134,7 +135,7 @@ internal object HapticPrefs {
             .apply()
     }
 
-    /** Clear both cues back to the exact v7 defaults. */
+    /** Clear both cues back to the defaults (Double for both since v9). */
     fun reset(context: Context) {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().apply()
     }
