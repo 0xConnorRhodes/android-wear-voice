@@ -215,10 +215,7 @@ e2e_scroll_to_text() { # TARGET [MAX_TRIES]
                 sed -nE 's/.*type=ime frame=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' | head -1)
         fi
         x1=""; y1=""; x2=""; y2=""
-        local dump_bytes
-        dump_bytes=$(e2e_dump | wc -c)
         read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "$target" 2>/dev/null || true)" || true
-        echo "scroll[$i] target=${x1:-?},${y1:-?},${x2:-?},${y2:-?} sb=$sb bottom=$bottom dump=${dump_bytes}B" >&2
         if [ -n "${y2:-}" ] && [ "$y1" -gt "$sb" ] && [ "$y2" -le "$bottom" ]; then
             return 0
         fi
