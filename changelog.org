@@ -2,6 +2,21 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Can be the watch's default digital assistant
+<2026-11-12 Thu>
+
+Wear Voice now registers as a candidate default digital assistant.
+Once it is selected on the watch under Settings, Apps, Choose default
+apps, Digital assistant app, a long press of the recents key (the
+side button above the crown) opens Wear Voice and starts recording
+instead of bringing up Gemini. The app registers two ways: an
+activity handling the system assist intent, which is what the Wear
+OS picker lists, and a voice interaction service, the phone-style
+qualification for the assistant role. Its session forwards straight
+to the same recording flow as a complication tap, so there is no
+extra screen or tap. Nothing changes until the app is selected as
+the assistant; the complication launch works exactly as before.
+
 * No more microphone-permission flash on launch
 <2026-11-12 Thu>
 
