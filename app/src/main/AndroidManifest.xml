@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Haptic cues on record start / tap to stop (normal permission, no prompt). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -32,6 +34,66 @@
             </intent-filter>
         </activity>
 
+        <!--
+          Default-assistant entry point. The Wear OS default-apps picker
+          enumerates activities handling ACTION_ASSIST; selecting this
+          app as the digital assistant routes the recents-key long press
+          (the system assist trigger) here instead of to Gemini. It is a
+          thin subclass of MainActivity, so an assist launch lands
+          directly in the normal recording flow with no extra tap.
+        -->
+        <activity
+            android:name=".AssistActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Assistant qualification, phone-style stack: holding the
+          assistant role (ROLE_ASSISTANT) can also be granted to a
+          VoiceInteractionService. The service is never asked to run a
+          voice UI of its own; its session forwards straight to the
+          recording flow (see AssistantServices.kt).
+        -->
+        <service
+            android:name=".WearVoiceInteractionService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".WearVoiceRecognitionService"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognizer" />
+        </service>
+
+        <service
+            android:name=".WearVoiceSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionSessionService" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".VoiceComplicationService"
             android:exported="true"
@@ -42,7 +104,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.support.wearable.complications.SUPPORTED_TYPES"
-                android:value="SHORT_TEXT" />
+                android:value="ICON" />
             <meta-data
                 android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
                 android:value="0" />

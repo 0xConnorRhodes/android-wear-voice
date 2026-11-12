@@ -4,15 +4,15 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.MonochromaticImageComplicationData
 import androidx.wear.watchface.complications.data.MonochromaticImage
 import androidx.wear.watchface.complications.data.PlainComplicationText
-import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
 
 /**
- * The v1 entry point: a SHORT_TEXT complication whose tap action opens
- * MainActivity, which starts recording immediately.
+ * The entry point: an ICON complication (snowflake glyph, no text) whose
+ * tap action opens MainActivity, which starts recording immediately.
  */
 class VoiceComplicationService : SuspendingComplicationDataSourceService() {
 
@@ -33,19 +33,16 @@ class VoiceComplicationService : SuspendingComplicationDataSourceService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return ShortTextComplicationData.Builder(
-            text = PlainComplicationText.Builder("Voice").build(),
+        return MonochromaticImageComplicationData.Builder(
+            monochromaticImage = MonochromaticImage.Builder(
+                android.graphics.drawable.Icon.createWithResource(
+                    this, R.drawable.ic_snowflake
+                )
+            ).build(),
             contentDescription = PlainComplicationText
                 .Builder("Record a voice command")
                 .build()
         )
-            .setMonochromaticImage(
-                MonochromaticImage.Builder(
-                    android.graphics.drawable.Icon.createWithResource(
-                        this, R.drawable.ic_mic
-                    )
-                ).build()
-            )
             .setTapAction(tapAction)
             .build()
     }

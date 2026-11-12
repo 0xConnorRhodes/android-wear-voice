@@ -31,42 +31,43 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import java.io.File
 
 /** Longest single recording; at the cap the clip auto-stops and sends. */
 const val MAX_RECORD_MS = 600_000
 
-/**
- * How long the status screen stays open watching one clip's upload
- * before it closes and lets the upload continue in the background.
- * An upload proxied over the phone's Bluetooth link can take most of
- * a minute for a long clip; 90s covers realistic sends without
- * pinning the screen open indefinitely.
- */
-const val SEND_PATIENCE_MS = 90_000L
-
-/** Poll interval for the watched clip's WorkInfo while Sending. */
-const val SEND_POLL_MS = 500L
-
-private sealed interface UiState {
+internal sealed interface UiState {
     data object NeedPermission : UiState
     data object Denied : UiState
     data class Recording(val elapsedMs: Long) : UiState
-    data class Sending(val elapsedMs: Long) : UiState
-    data object Queued : UiState
-    data object QueuedBackground : UiState
-    data object Sent : UiState
     data class Error(val message: String) : UiState
 }
 
 /**
+ * The state the very first frame renders. When the mic permission is
+ * already granted the first frame must be the recording screen: the
+ * permission check is a synchronous package-manager lookup, so there
+ * is no reason to paint "Mic permission" while an effect decides.
+ * Seeding NeedPermission and correcting it from a LaunchedEffect put
+ * the gray permission screen on every launch for as long as the first
+ * effect took to run (about half a second on the watch).
+ */
+internal fun initialUiState(permissionGranted: Boolean): UiState =
+    if (permissionGranted) UiState.Recording(0) else UiState.NeedPermission
+
+/**
  * One job: record a voice command and hand it to the upload queue.
  * Launching (complication tap or launcher) starts recording as soon as
- * the mic permission is in hand; tapping the screen stops and sends.
+ * the mic permission is in hand; tapping the screen stops, queues the
+ * upload, and immediately closes so the watch face comes back. The
+ * queue runs on with no UI: WorkManager owns the clip from the moment
+ * it is enqueued, and finishing the activity's lone task reveals the
+ * watch face underneath.
  */
-class MainActivity : ComponentActivity() {
+// Open so AssistActivity (the ACTION_ASSIST entry point) can reuse
+// this exact recording flow by subclassing; see AssistantServices.kt.
+open class MainActivity : ComponentActivity() {
 
     private var recorder: MediaRecorder? = null
     private var currentClipId: String? = null
@@ -91,7 +92,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    fun startRecording(onError: (String) -> Unit) {
+    /** Starts the recorder; true when it is actually running. */
+    fun startRecording(onError: (String) -> Unit): Boolean {
         val clipId = ClipStore.newClipId()
         val file = ClipStore.fileFor(this, clipId)
         val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -115,20 +117,28 @@ class MainActivity : ComponentActivity() {
             rec.release()
             file.delete()
             onError("Could not start recording")
-            return
+            return false
         }
         recorder = rec
         currentClipId = clipId
         currentFile = file
+        // Ready cue: the recorder is actually running, so dictation can
+        // start without looking. This is the one place
+        // recording starts, so every entry point gets the cue: the
+        // complication/launcher launch (MainActivity) and the
+        // ACTION_ASSIST launch (AssistActivity subclasses this
+        // activity and reuses this exact flow).
+        Haptics.recordingStarted(this)
+        return true
     }
 
     /**
-     * Stops the recorder and queues the clip for upload. Returns the
-     * clip id when a clip was queued (the status screen watches that
-     * clip's work), null when there was nothing to send.
+     * Stops the recorder and queues the clip for upload. The enqueue
+     * completes before this returns, so the caller can finish the
+     * activity right away and leave the upload to WorkManager.
      */
-    fun stopAndSend(): String? {
-        val rec = recorder ?: return null
+    fun stopAndSend() {
+        val rec = recorder ?: return
         recorder = null
         val clipId = currentClipId
         val file = currentFile
@@ -143,11 +153,8 @@ class MainActivity : ComponentActivity() {
             throw e
         }
         rec.release()
-        return if (clipId != null && file != null && file.length() > 0) {
+        if (clipId != null && file != null && file.length() > 0) {
             UploadWorker.enqueue(this, clipId)
-            clipId
-        } else {
-            null
         }
     }
 
@@ -163,29 +170,44 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun WearVoiceScreen(activity: MainActivity) {
     val context = LocalContext.current
-    var state by remember { mutableStateOf<UiState>(UiState.NeedPermission) }
+    // Read the permission synchronously so the first frame is already
+    // the right screen (see initialUiState). checkSelfPermission is a
+    // local lookup, cheap enough to run during the first composition.
+    val permissionGranted = remember {
+        ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+    var state by remember { mutableStateOf(initialUiState(permissionGranted)) }
     var started by remember { mutableStateOf(false) }
-    // The clip queued by the most recent stop, and a counter bumped on
-    // every stop so the watch effect below runs once per send.
-    var pendingClipId by remember { mutableStateOf<String?>(null) }
-    var sendWatch by remember { mutableStateOf(0) }
+    // True once the recorder is actually running. The first frame can
+    // already show Recording (permission pre-granted) a moment before
+    // the recorder starts; this keeps a tap landing in that gap from
+    // finishing the activity with nothing recorded.
+    var recorderLive by remember { mutableStateOf(false) }
 
-    fun finishRecording() {
-        // Stop and send: hand the clip to the upload queue and let the
-        // watch effect report that clip's real outcome.
-        try {
-            val clipId = activity.stopAndSend()
-            pendingClipId = clipId
-            state = if (clipId == null) UiState.Sent else UiState.Sending(0)
-            sendWatch++
-        } catch (e: Exception) {
-            state = UiState.Error("Recording failed")
+    fun finishRecording(fromTap: Boolean = false) {
+        // Stopped cue (tap only): vibrate first, so the feedback says
+        // the tap registered even if the clip then turns out too
+        // short to send. The 10-minute cap reaches this through the
+        // same function but is not a tap, so it does not fire it.
+        if (fromTap) {
+            Haptics.recordingStopped(context)
         }
+        // Stop and send: hand the clip to the upload queue, then close
+        // immediately so the watch face comes back while the upload
+        // runs in the background. A clip too short to encode drops
+        // silently; the queue owns whatever did enqueue.
+        try {
+            activity.stopAndSend()
+        } catch (_: Exception) {
+        }
+        activity.finish()
     }
 
     fun beginRecording() {
         state = UiState.Recording(0)
-        activity.startRecording { msg -> state = UiState.Error(msg) }
+        recorderLive = activity.startRecording { msg -> state = UiState.Error(msg) }
         activity.setMaxDurationListener {
             // Cap reached: send what we have.
             finishRecording()
@@ -205,10 +227,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
     LaunchedEffect(Unit) {
         if (started) return@LaunchedEffect
         started = true
-        val granted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
+        if (permissionGranted) {
             beginRecording()
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -229,74 +248,12 @@ private fun WearVoiceScreen(activity: MainActivity) {
         }
     }
 
-    // After a send, watch THIS clip's upload work (its per-clip tag)
-    // and report the outcome the work actually reaches. Sending stays
-    // up while the work is in flight, however long the network path
-    // takes; Sent, offline Queued, and Problem each show for ~2s
-    // before the app closes. If the upload is still in flight at the
-    // patience cap, the screen says it continues in the background
-    // and closes; the background retry carries on either way.
-    LaunchedEffect(sendWatch) {
-        if (sendWatch == 0) return@LaunchedEffect
-        val clipId = pendingClipId
-        if (clipId == null) {
-            // Nothing was queued (empty clip): nothing to wait for.
-            delay(2000)
-            activity.finish()
-            return@LaunchedEffect
-        }
-        val wm = WorkManager.getInstance(context)
-        val tag = "${UploadWorker.TAG}-$clipId"
-        var elapsedMs = 0L
-        var outcome = SendOutcome.IN_FLIGHT
-        while (elapsedMs < SEND_PATIENCE_MS) {
-            val info = try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    wm.getWorkInfosByTag(tag).get()
-                }.firstOrNull()
-            } catch (e: Exception) {
-                null
-            }
-            outcome = sendOutcomeFor(info?.state)
-            if (outcome != SendOutcome.IN_FLIGHT) break
-            delay(SEND_POLL_MS)
-            elapsedMs += SEND_POLL_MS
-            if (state is UiState.Sending) {
-                state = UiState.Sending(elapsedMs)
-            }
-        }
-        state = when (outcome) {
-            SendOutcome.SENT -> UiState.Sent
-            SendOutcome.QUEUED_OFFLINE -> UiState.Queued
-            SendOutcome.REJECTED -> UiState.Error("Upload was rejected.")
-            SendOutcome.IN_FLIGHT -> UiState.QueuedBackground
-        }
-        delay(2000)
-        activity.finish()
-    }
-
     val (headline, subline, background) = when (val s = state) {
         is UiState.Recording -> Triple(
             "Recording",
             "${s.elapsedMs / 1000}s. Tap to stop and send.",
             Color(0xFF8E1F1F)
         )
-        is UiState.Sending -> Triple(
-            "Sending",
-            "${s.elapsedMs / 1000}s",
-            Color.DarkGray
-        )
-        UiState.Queued -> Triple(
-            "Queued",
-            "It will send when a network is available.",
-            Color.DarkGray
-        )
-        UiState.QueuedBackground -> Triple(
-            "Queued",
-            "Upload continues in the background.",
-            Color.DarkGray
-        )
-        UiState.Sent -> Triple("Sent", "", Color(0xFF1F6E2E))
         UiState.NeedPermission -> Triple(
             "Mic permission",
             "Allow the microphone to record commands.",
@@ -314,8 +271,8 @@ private fun WearVoiceScreen(activity: MainActivity) {
         modifier = Modifier
             .fillMaxSize()
             .background(background)
-            .clickable(enabled = state is UiState.Recording) {
-                finishRecording()
+            .clickable(enabled = state is UiState.Recording && recorderLive) {
+                finishRecording(fromTap = true)
             }
             .padding(16.dp),
         contentAlignment = Alignment.Center

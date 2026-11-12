@@ -2,6 +2,65 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Vibration cues for recording start and tap to stop
+<2026-11-12 Thu>
+
+The watch now vibrates when recording starts, so you know it is
+ready to dictate without looking at the screen: one short 60 ms
+pulse. It fires wherever recording actually starts, so both launch
+paths get it, the complication or launcher tap and the long press
+of the recents key when Wear Voice is the default assistant.
+Tapping the screen to stop and send gives a different cue, two
+short 45 ms pulses with a 60 ms gap, so the tap registers by feel
+and the clip is on its way as the watch face comes back. The whole
+flow, long press, dictate, tap to send, now works eyes-free. The
+10-minute auto-stop does not fire the tap cue.
+
+* Can be the watch's default digital assistant
+<2026-11-12 Thu>
+
+Wear Voice now registers as a candidate default digital assistant.
+Once it is selected on the watch under Settings, Apps, Choose default
+apps, Digital assistant app, a long press of the recents key (the
+side button above the crown) opens Wear Voice and starts recording
+instead of bringing up Gemini. The app registers two ways: an
+activity handling the system assist intent, which is what the Wear
+OS picker lists, and a voice interaction service, the phone-style
+qualification for the assistant role. Its session forwards straight
+to the same recording flow as a complication tap, so there is no
+extra screen or tap. Nothing changes until the app is selected as
+the assistant; the complication launch works exactly as before.
+
+* No more microphone-permission flash on launch
+<2026-11-12 Thu>
+
+Launching the app used to flash the gray "Mic permission" screen for
+about half a second before recording started, even with the
+microphone permission already granted. The app now checks the
+permission before the first frame is drawn: with the permission in
+hand it goes straight to the recording screen, and the permission
+screen appears only when the permission is actually missing.
+
+* Complication is now a snowflake icon, with no text
+<2026-11-12 Thu>
+
+The watch-face complication no longer shows a text label beside a
+microphone. It is now an icon-only complication: an abstract snowflake
+(six arms with chevron branches), drawn as a single-color vector the
+watch face tints like the old glyph. The tap behavior is unchanged;
+tapping the snowflake starts a recording exactly as before.
+
+* Tap to send now returns straight to the watch face
+<2026-11-12 Thu>
+
+Stopping a recording finalizes the clip, hands it to the background
+upload queue, and closes the app at once, so the watch face is back
+with no crown press; the upload finishes on its own. The
+Sending/Sent/Queued status screen is gone with it. The queue itself is
+unchanged, but its state is now invisible: a send waiting for network
+queues silently, and a server-rejected clip no longer announces itself
+on the watch (it stays on disk for diagnosis).
+
 * Send status screen now reports the upload's real outcome
 <2026-11-12 Thu>
 

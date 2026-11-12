@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Voice interaction service config for the assistant role.
+  supportsAssist is what qualifies the app for the assist trigger;
+  the session service forwards straight to the recording flow.
+  No hotword (always-on) service is declared: Wear Voice is invoked
+  by the button, never by a wake word.
+-->
+<voice-interaction-service
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.connor.wearvoice.WearVoiceSessionService"
+    android:recognitionService="com.connor.wearvoice.WearVoiceRecognitionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />
