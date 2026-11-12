@@ -31,7 +31,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import java.io.File
@@ -39,12 +38,25 @@ import java.io.File
 /** Longest single recording; at the cap the clip auto-stops and sends. */
 const val MAX_RECORD_MS = 600_000
 
+/**
+ * How long the status screen stays open watching one clip's upload
+ * before it closes and lets the upload continue in the background.
+ * An upload proxied over the phone's Bluetooth link can take most of
+ * a minute for a long clip; 90s covers realistic sends without
+ * pinning the screen open indefinitely.
+ */
+const val SEND_PATIENCE_MS = 90_000L
+
+/** Poll interval for the watched clip's WorkInfo while Sending. */
+const val SEND_POLL_MS = 500L
+
 private sealed interface UiState {
     data object NeedPermission : UiState
     data object Denied : UiState
     data class Recording(val elapsedMs: Long) : UiState
-    data object Sending : UiState
+    data class Sending(val elapsedMs: Long) : UiState
     data object Queued : UiState
+    data object QueuedBackground : UiState
     data object Sent : UiState
     data class Error(val message: String) : UiState
 }
@@ -110,9 +122,13 @@ class MainActivity : ComponentActivity() {
         currentFile = file
     }
 
-    /** Stops the recorder and queues the clip for upload. */
-    fun stopAndSend() {
-        val rec = recorder ?: return
+    /**
+     * Stops the recorder and queues the clip for upload. Returns the
+     * clip id when a clip was queued (the status screen watches that
+     * clip's work), null when there was nothing to send.
+     */
+    fun stopAndSend(): String? {
+        val rec = recorder ?: return null
         recorder = null
         val clipId = currentClipId
         val file = currentFile
@@ -127,8 +143,11 @@ class MainActivity : ComponentActivity() {
             throw e
         }
         rec.release()
-        if (clipId != null && file != null && file.length() > 0) {
+        return if (clipId != null && file != null && file.length() > 0) {
             UploadWorker.enqueue(this, clipId)
+            clipId
+        } else {
+            null
         }
     }
 
@@ -146,18 +165,30 @@ private fun WearVoiceScreen(activity: MainActivity) {
     val context = LocalContext.current
     var state by remember { mutableStateOf<UiState>(UiState.NeedPermission) }
     var started by remember { mutableStateOf(false) }
+    // The clip queued by the most recent stop, and a counter bumped on
+    // every stop so the watch effect below runs once per send.
+    var pendingClipId by remember { mutableStateOf<String?>(null) }
+    var sendWatch by remember { mutableStateOf(0) }
+
+    fun finishRecording() {
+        // Stop and send: hand the clip to the upload queue and let the
+        // watch effect report that clip's real outcome.
+        try {
+            val clipId = activity.stopAndSend()
+            pendingClipId = clipId
+            state = if (clipId == null) UiState.Sent else UiState.Sending(0)
+            sendWatch++
+        } catch (e: Exception) {
+            state = UiState.Error("Recording failed")
+        }
+    }
 
     fun beginRecording() {
         state = UiState.Recording(0)
         activity.startRecording { msg -> state = UiState.Error(msg) }
         activity.setMaxDurationListener {
             // Cap reached: send what we have.
-            try {
-                activity.stopAndSend()
-                state = UiState.Sending
-            } catch (e: Exception) {
-                state = UiState.Error("Recording failed")
-            }
+            finishRecording()
         }
     }
 
@@ -198,36 +229,50 @@ private fun WearVoiceScreen(activity: MainActivity) {
         }
     }
 
-    // After a send, watch the worker: success closes the app, a blocked
-    // (offline) worker reports Queued and also closes; the upload keeps
-    // retrying in the background either way.
-    LaunchedEffect(state) {
-        if (state == UiState.Sending) {
-            val wm = WorkManager.getInstance(context)
-            // Give an online upload a brief chance to finish in view.
-            delay(1500)
-            val infos = try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    wm.getWorkInfosByTag(UploadWorker.TAG).get()
-                }
-            } catch (e: Exception) {
-                emptyList()
-            }
-            val active = infos.filter {
-                it.state == WorkInfo.State.ENQUEUED ||
-                    it.state == WorkInfo.State.RUNNING ||
-                    it.state == WorkInfo.State.BLOCKED
-            }
-            state = if (active.isEmpty() &&
-                ClipStore.pendingClipIds(context).isEmpty()
-            ) {
-                UiState.Sent
-            } else {
-                UiState.Queued
-            }
-            delay(1500)
+    // After a send, watch THIS clip's upload work (its per-clip tag)
+    // and report the outcome the work actually reaches. Sending stays
+    // up while the work is in flight, however long the network path
+    // takes; Sent, offline Queued, and Problem each show for ~2s
+    // before the app closes. If the upload is still in flight at the
+    // patience cap, the screen says it continues in the background
+    // and closes; the background retry carries on either way.
+    LaunchedEffect(sendWatch) {
+        if (sendWatch == 0) return@LaunchedEffect
+        val clipId = pendingClipId
+        if (clipId == null) {
+            // Nothing was queued (empty clip): nothing to wait for.
+            delay(2000)
             activity.finish()
+            return@LaunchedEffect
         }
+        val wm = WorkManager.getInstance(context)
+        val tag = "${UploadWorker.TAG}-$clipId"
+        var elapsedMs = 0L
+        var outcome = SendOutcome.IN_FLIGHT
+        while (elapsedMs < SEND_PATIENCE_MS) {
+            val info = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    wm.getWorkInfosByTag(tag).get()
+                }.firstOrNull()
+            } catch (e: Exception) {
+                null
+            }
+            outcome = sendOutcomeFor(info?.state)
+            if (outcome != SendOutcome.IN_FLIGHT) break
+            delay(SEND_POLL_MS)
+            elapsedMs += SEND_POLL_MS
+            if (state is UiState.Sending) {
+                state = UiState.Sending(elapsedMs)
+            }
+        }
+        state = when (outcome) {
+            SendOutcome.SENT -> UiState.Sent
+            SendOutcome.QUEUED_OFFLINE -> UiState.Queued
+            SendOutcome.REJECTED -> UiState.Error("Upload was rejected.")
+            SendOutcome.IN_FLIGHT -> UiState.QueuedBackground
+        }
+        delay(2000)
+        activity.finish()
     }
 
     val (headline, subline, background) = when (val s = state) {
@@ -236,10 +281,19 @@ private fun WearVoiceScreen(activity: MainActivity) {
             "${s.elapsedMs / 1000}s. Tap to stop and send.",
             Color(0xFF8E1F1F)
         )
-        UiState.Sending -> Triple("Sending", "One moment.", Color.DarkGray)
+        is UiState.Sending -> Triple(
+            "Sending",
+            "${s.elapsedMs / 1000}s",
+            Color.DarkGray
+        )
         UiState.Queued -> Triple(
             "Queued",
             "It will send when a network is available.",
+            Color.DarkGray
+        )
+        UiState.QueuedBackground -> Triple(
+            "Queued",
+            "Upload continues in the background.",
             Color.DarkGray
         )
         UiState.Sent -> Triple("Sent", "", Color(0xFF1F6E2E))
@@ -261,12 +315,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
             .fillMaxSize()
             .background(background)
             .clickable(enabled = state is UiState.Recording) {
-                try {
-                    activity.stopAndSend()
-                    state = UiState.Sending
-                } catch (e: Exception) {
-                    state = UiState.Error("Recording failed")
-                }
+                finishRecording()
             }
             .padding(16.dp),
         contentAlignment = Alignment.Center

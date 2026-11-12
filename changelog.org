@@ -2,6 +2,20 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Send status screen now reports the upload's real outcome
+<2026-11-12 Thu>
+
+After tapping to stop and send, the status screen watches the clip's
+own upload instead of guessing after a second and a half. It stays on
+Sending (with an elapsed counter) while the upload is in flight,
+however long the network path takes, then shows Sent once the server
+confirms. Queued now appears only when the clip is genuinely waiting
+for a network, or after 90 seconds in view, in which case it says the
+upload continues in the background. A permanently rejected upload
+shows Problem instead of a misleading status. First live use showed
+the old screen claiming Queued for a command that had in fact already
+been delivered.
+
 * First version: voice commands from the watch
 <2026-11-12 Thu>
 
