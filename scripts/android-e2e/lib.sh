@@ -197,24 +197,26 @@ e2e_screenshot() { # NAME - PNG into $E2E_OUT
 # Screen-size agnostic (reads wm size; works on phone and fold AVDs).
 e2e_scroll_to_text() { # TARGET [MAX_TRIES]
     local target="$1" tries="${2:-24}"
-    local size w h sb bottom i sx sy ey x1 y1 x2 y2
+    local size w h sb nav bottom i sx sy ey x1 y1 x2 y2
     size=$(adb_e shell wm size | tr -d '\r' | tail -1)
     w=$(printf '%s' "$size" | sed -n 's/^[^0-9]*\([0-9][0-9]*\)x.*/\1/p')
     h=$(printf '%s' "$size" | sed -n 's/^[^0-9]*[0-9][0-9]*x\([0-9][0-9]*\).*/\1/p')
     w=${w:-1080}; h=${h:-2340}
+    nav=$(adb_e shell dumpsys window | tr -d '\r' | \
+        sed -nE 's/.*type=navigationBars frame=\[0,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' | head -1)
     local starts=("$(( w / 2 )) $(( h * 3 / 4 ))" "$(( w / 9 )) $(( h / 2 ))" \
         "$(( w * 4 / 5 )) $(( h * 2 / 3 ))" "$(( w / 2 )) $(( h * 2 / 5 ))" \
         "$(( w / 9 )) $(( h * 4 / 5 ))" "$(( w * 4 / 5 )) $(( h / 3 ))")
     for i in $(seq 1 "$tries"); do
         sb=$(e2e_status_bar_height); sb="${sb:-0}"
-        if adb_e shell dumpsys input_method | tr -d '\r' | grep -q mInputShown=true; then
+        bottom=${nav:-$(( h - 80 ))}
+        if adb_e shell dumpsys window | tr -d '\r' | grep -qE 'type=ime .*visible=true'; then
             bottom=$(adb_e shell dumpsys window | tr -d '\r' | \
                 sed -nE 's/.*type=ime frame=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' | head -1)
         fi
-        bottom="${bottom:-$(( h - h / 8 ))}"
         x1=""; y1=""; x2=""; y2=""
         read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "$target" 2>/dev/null || true)" || true
-        if [ -n "${y2:-}" ] && [ "$y1" -gt "$sb" ] && [ "$y2" -lt "$bottom" ]; then
+        if [ -n "${y2:-}" ] && [ "$y1" -gt "$sb" ] && [ "$y2" -le "$bottom" ]; then
             return 0
         fi
         read -r sx sy <<< "${starts[$(( (i - 1) % ${#starts[@]} ))]}"
