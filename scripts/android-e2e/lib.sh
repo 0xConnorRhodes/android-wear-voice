@@ -187,6 +187,49 @@ e2e_screenshot() { # NAME - PNG into $E2E_OUT
     adb_e exec-out screencap -p > "$E2E_OUT/$1.png"
 }
 
+# Swipe a scrolling Compose column until TARGET (text or content-desc) sits
+# fully visible between the status bar and the bottom obstruction (the IME
+# when shown, else near the screen bottom). Compose only puts near-viewport
+# items in the dump, so "not in dump" is treated as "below the fold - keep
+# swiping up", never as a terminal state. A target already ABOVE the top
+# gets a downward swipe. Swipe start points cycle so one that lands on a
+# Material slider (which can claim the gesture) cannot stall the hunt.
+# Screen-size agnostic (reads wm size; works on phone and fold AVDs).
+e2e_scroll_to_text() { # TARGET [MAX_TRIES]
+    local target="$1" tries="${2:-24}"
+    local size w h sb bottom i sx sy ey x1 y1 x2 y2
+    size=$(adb_e shell wm size | tr -d '\r' | tail -1)
+    w=$(printf '%s' "$size" | sed -n 's/^[^0-9]*\([0-9][0-9]*\)x.*/\1/p')
+    h=$(printf '%s' "$size" | sed -n 's/^[^0-9]*[0-9][0-9]*x\([0-9][0-9]*\).*/\1/p')
+    w=${w:-1080}; h=${h:-2340}
+    local starts=("$(( w / 2 )) $(( h * 3 / 4 ))" "$(( w / 9 )) $(( h / 2 ))" \
+        "$(( w * 4 / 5 )) $(( h * 2 / 3 ))" "$(( w / 2 )) $(( h * 2 / 5 ))" \
+        "$(( w / 9 )) $(( h * 4 / 5 ))" "$(( w * 4 / 5 )) $(( h / 3 ))")
+    for i in $(seq 1 "$tries"); do
+        sb=$(e2e_status_bar_height); sb="${sb:-0}"
+        if adb_e shell dumpsys input_method | tr -d '\r' | grep -q mInputShown=true; then
+            bottom=$(adb_e shell dumpsys window | tr -d '\r' | \
+                sed -nE 's/.*type=ime frame=\[[0-9]+,([0-9]+)\]\[[0-9]+,[0-9]+\].*/\1/p' | head -1)
+        fi
+        bottom="${bottom:-$(( h - h / 8 ))}"
+        x1=""; y1=""; x2=""; y2=""
+        read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "$target" 2>/dev/null || true)" || true
+        if [ -n "${y2:-}" ] && [ "$y1" -gt "$sb" ] && [ "$y2" -lt "$bottom" ]; then
+            return 0
+        fi
+        read -r sx sy <<< "${starts[$(( (i - 1) % ${#starts[@]} ))]}"
+        ey=$(( sy - h / 3 )); [ "$ey" -lt 200 ] && ey=200
+        if [ -n "${y2:-}" ] && [ "$y2" -le "$sb" ]; then
+            adb_e shell input swipe "$sx" "$ey" "$sx" "$sy" 300
+        else
+            adb_e shell input swipe "$sx" "$sy" "$sx" "$ey" 300
+        fi
+        sleep 0.35
+    done
+    echo "e2e: could not scroll target on screen: $target" >&2
+    return 1
+}
+
 # Disable CouchDB sync inside an app that syncs (com.connor.notes). Creates a
 # marker file in the app's private storage; the app checks it before creating
 # its sync engine or scheduling the periodic sync worker (see SyncOptOut in
