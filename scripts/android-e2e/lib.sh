@@ -251,3 +251,38 @@ e2e_disable_app_sync() { # PKG
     # marker appeared).
     adb_e shell am force-stop "$pkg" >/dev/null 2>&1 || true
 }
+
+# Drive the system folder picker (ACTION_OPEN_DOCUMENT_TREE) to grant
+# the foreground app a fixture tree: tap PROMPT_TEXT (the app's own
+# affordance that opens the picker), then the folder named FOLDER in
+# the DocumentsUI listing, then USE THIS FOLDER, then the grant
+# confirmation (ALLOW / Allow), which can lag the pick by seconds -
+# poll for it and tap it when it appears. No-ops when PROMPT_TEXT is
+# not on screen (the grant already exists and the app is not asking).
+# For apps whose library lives behind SAF (music_player v2+); the
+# step-by-step ancestor of this flow is audiobook_player/05-volume.sh.
+e2e_grant_tree_via_picker() { # PROMPT_TEXT FOLDER_NAME
+    local prompt="$1" folder="$2" i tapped=""
+    e2e_text_on_screen "$prompt" || return 0
+    e2e_tap_text "$prompt"
+    # DocumentsUI's first paint is slow; the listing it opens on shows
+    # the top-level folders of internal storage.
+    e2e_wait_text "$folder" 30
+    e2e_tap_text "$folder"
+    for i in $(seq 20); do
+        if e2e_text_on_screen "USE THIS FOLDER"; then
+            e2e_tap_text "USE THIS FOLDER"; tapped=1; break
+        fi
+        if e2e_text_on_screen "Use This Folder"; then
+            e2e_tap_text "Use This Folder"; tapped=1; break
+        fi
+        sleep 1
+    done
+    [ -n "$tapped" ] || { echo "e2e: FAIL - USE THIS FOLDER not found in picker" >&2; return 1; }
+    for i in $(seq 10); do
+        if e2e_text_on_screen "ALLOW"; then e2e_tap_text "ALLOW"; break; fi
+        if e2e_text_on_screen "Allow"; then e2e_tap_text "Allow"; break; fi
+        sleep 1
+    done
+    sleep 2
+}
