@@ -210,7 +210,13 @@ e2e_launch() { # component (pkg/.Activity) or bare package
 }
 
 e2e_screenshot() { # NAME - PNG into $E2E_OUT
-    adb_e exec-out screencap -p > "$E2E_OUT/$1.png"
+    # sdcard + pull, not exec-out streaming: on multi-display AVDs (fold)
+    # exec-out screencap prepends a "[Warning] Multiple displays..." text
+    # banner to the stream, corrupting the PNG (see the foldables notes in
+    # the android-dev skill).
+    adb_e shell "screencap -p /data/local/tmp/e2e_shot.png"
+    adb_e pull /data/local/tmp/e2e_shot.png "$E2E_OUT/$1.png" >/dev/null
+    adb_e shell rm -f /data/local/tmp/e2e_shot.png
 }
 
 # Swipe a scrolling Compose column until TARGET (text or content-desc) sits
