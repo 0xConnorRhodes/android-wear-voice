@@ -314,3 +314,14 @@ e2e_grant_tree_via_picker() { # PROMPT_TEXT FOLDER_NAME
     done
     sleep 2
 }
+
+# Count of active notification records posted by PKG (arg 1), from
+# dumpsys notification. When arg 2 is a path, the full dump is saved
+# there too, so a scenario's artifacts keep the evidence either way.
+e2e_notification_count() { # PKG [DUMPFILE]
+    local dump count
+    dump=$(adb_e shell dumpsys notification --noredact 2>/dev/null || true)
+    [ -n "${2:-}" ] && printf '%s' "$dump" > "$2"
+    count=$(printf '%s' "$dump" | grep "NotificationRecord" | grep -c "$1" || true)
+    printf '%s' "$count"
+}
