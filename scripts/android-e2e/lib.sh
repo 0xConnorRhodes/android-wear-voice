@@ -255,10 +255,16 @@ e2e_scroll_to_text() { # TARGET [MAX_TRIES]
         ey=$(( sy - h / 3 )); [ "$ey" -lt 200 ] && ey=200
         if [ -n "${y2:-}" ] && [ "$y2" -le "$sb" ]; then
             adb_e shell input swipe "$sx" "$ey" "$sx" "$sy" 300
+        elif [ -n "${y2:-}" ] && [ "$y1" -le "$sb" ]; then
+            # Target straddles the status bar - a mid-overscroll capture
+            # (a large up-scroll rubber-bands Compose past the top). A
+            # small downward swipe settles it fully below the bar; the
+            # full up-swipe here would undo the scroll and ping-pong.
+            adb_e shell input swipe "$sx" $(( h / 4 )) "$sx" $(( h / 4 + h / 8 )) 300
         else
             adb_e shell input swipe "$sx" "$sy" "$sx" "$ey" 300
         fi
-        sleep 0.35
+        sleep 0.5
     done
     echo "e2e: could not scroll target on screen: $target" >&2
     return 1
@@ -270,19 +276,27 @@ e2e_scroll_to_text() { # TARGET [MAX_TRIES]
 # header button after a scroll to the footer. Swipe the content downward
 # until the text exists, then hand off for the fully-visible adjustment.
 e2e_scroll_up_to_text() { # TARGET [MAX_TRIES]
-    local target="$1" tries="${2:-8}" i size w y
+    local target="$1" tries="${2:-8}" i size w h y ey
     size=$(adb_e shell wm size | tr -d '\r' | sed -n 's/.*: \([0-9]*x[0-9]*\).*/\1/p' | tail -1)
     w=$(printf '%s' "$size" | cut -dx -f1)
-    w=${w:-1080}
+    h=$(printf '%s' "$size" | cut -dx -f2)
+    w=${w:-1080}; h=${h:-2340}
     for i in $(seq 1 "$tries"); do
         if e2e_text_on_screen "$target"; then
             e2e_scroll_to_text "$target" 6
             return 0
         fi
         # Left gutter, cycling the start y so one full-width button cannot
-        # eat every swipe. Finger moves down → content moves down.
+        # eat every swipe. Finger moves down → content moves down. The
+        # swipe end stays on screen: an end coordinate past the display
+        # edge cancels the gesture and the column snaps back (wide
+        # unfolded-fold displays are wider than tall - a width-sized
+        # swipe would never land).
         y=$(( 500 + (i % 4) * 180 ))
-        adb_e shell input swipe $(( w / 12 )) "$y" $(( w / 12 )) $(( y + w )) 280
+        ey=$(( y + w ))
+        [ "$ey" -gt $(( h - 100 )) ] && ey=$(( h - 100 ))
+        [ "$ey" -le $(( y + 200 )) ] && ey=$(( y + 200 ))
+        adb_e shell input swipe $(( w / 12 )) "$y" $(( w / 12 )) "$ey" 280
         sleep 0.4
     done
     echo "e2e: could not scroll up to: $target" >&2
