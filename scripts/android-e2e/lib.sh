@@ -362,3 +362,45 @@ sys.exit(f"node not found (desc): {target}")
 e2e_desc_count() { # DESC
     e2e_dump | grep -o "content-desc=\"$1\"" | wc -l
 }
+
+# Pixel 9 Pro Fold inner display, via wm size (one display; screencap stays
+# valid). Resets to the AVD default when done. Relaunches [component] after
+# each size change because the activity is recreated, then checks the toggle
+# is not under the status bar - inset bugs pass a single static shot and
+# show up on the later cycle.
+e2e_posture_shots() { # tag component wait-text
+    local tag="$1" comp="$2" text="$3"
+    _e2e_posture_reset
+    e2e_launch "$comp"
+    e2e_wait_text "$text" 20
+    e2e_assert_below_status_bar "preamp toggle"
+    e2e_screenshot "${tag}-folded"
+    _e2e_unfold
+    e2e_launch "$comp"
+    e2e_wait_text "$text" 20
+    e2e_assert_below_status_bar "preamp toggle"
+    e2e_screenshot "${tag}-unfolded"
+    _e2e_posture_reset
+    sleep 1
+    _e2e_unfold
+    sleep 1
+    _e2e_posture_reset
+    sleep 1
+    _e2e_unfold
+    e2e_launch "$comp"
+    e2e_wait_text "$text" 20
+    e2e_assert_below_status_bar "preamp toggle"
+    e2e_screenshot "${tag}-unfolded-cycled"
+    _e2e_posture_reset
+}
+
+_e2e_unfold() {
+    adb_e shell wm size 2076x2152
+    adb_e shell wm density 480
+    sleep 2
+}
+
+_e2e_posture_reset() {
+    adb_e shell wm size reset
+    adb_e shell wm density reset
+}
