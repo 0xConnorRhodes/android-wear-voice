@@ -325,3 +325,34 @@ e2e_notification_count() { # PKG [DUMPFILE]
     count=$(printf '%s' "$dump" | grep "NotificationRecord" | grep -c "$1" || true)
     printf '%s' "$count"
 }
+
+# Tap the first node whose CONTENT-DESC equals TARGET (ignoring text
+# matches). For controls whose label collides with a text node
+# elsewhere on screen - e.g. a mini player's Play toggle (desc) vs an
+# album page's Play button (text).
+e2e_tap_desc() { # DESC
+    local center
+    center=$(e2e_dump | E2E_TARGET="$1" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_TARGET"]
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if target != (dm and dm.group(1)):
+        continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+sys.exit(f"node not found (desc): {target}")
+')
+    adb_e shell input tap $center
+}
+
+# Count of nodes whose content-desc equals DESC exactly.
+e2e_desc_count() { # DESC
+    e2e_dump | grep -o "content-desc=\"$1\"" | wc -l
+}
