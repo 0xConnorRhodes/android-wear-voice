@@ -5,13 +5,15 @@ import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,10 +25,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -37,11 +42,22 @@ import java.io.File
 /** Longest single recording; at the cap the clip auto-stops and sends. */
 const val MAX_RECORD_MS = 600_000
 
+/** Hold time on the recording screen that opens Settings (v8). */
+const val HOLD_MS = 3000L
+
+/** How fast the hold fill pulls back when the press ends early. */
+const val RETRACT_MS = 180L
+
+/** Lighter tint of the recording red (#8E1F1F) for the hold fill. */
+private val HoldFillColor = Color(0xFFC65A5A)
+
 internal sealed interface UiState {
     data object NeedPermission : UiState
     data object Denied : UiState
     data class Recording(val elapsedMs: Long) : UiState
     data class Error(val message: String) : UiState
+    data object SettingsHome : UiState
+    data class CueEditor(val cue: CueKind) : UiState
 }
 
 /**
@@ -158,6 +174,30 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Stops the recorder and deletes the clip WITHOUT queueing an
+     * upload. This is the discard path for entering Settings (v8): a
+     * recording sacrificed to the settings hold must never be sent.
+     */
+    fun discardRecording() {
+        val rec = recorder ?: return
+        recorder = null
+        val file = currentFile
+        currentClipId = null
+        currentFile = null
+        try {
+            rec.stop()
+        } catch (_: Exception) {
+            // A clip too short to stop cleanly is deleted anyway.
+        }
+        rec.release()
+        file?.delete()
+        Log.i(
+            "WearVoiceHaptics",
+            "recordingDiscarded: clip file deleted, upload not enqueued",
+        )
+    }
+
     fun setMaxDurationListener(listener: () -> Unit) {
         recorder?.setOnInfoListener { _, what, _ ->
             if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
@@ -185,6 +225,31 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // the recorder starts; this keeps a tap landing in that gap from
     // finishing the activity with nothing recorded.
     var recorderLive by remember { mutableStateOf(false) }
+    // Saved haptic patterns, mirrored here so the settings summaries
+    // refresh after an edit or a reset.
+    var startPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.START)) }
+    var endPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.END)) }
+    // Hold-to-confirm fill state (Recording screen only).
+    var pressOffset by remember { mutableStateOf(Offset.Zero) }
+    var pressStartMs by remember { mutableStateOf(0L) }
+    var isPressing by remember { mutableStateOf(false) }
+    var holdProgress by remember { mutableStateOf(0f) }
+    // True from the moment Settings opens until the finger that
+    // completed the hold has been released; settings ignore input
+    // while it is set so that same press cannot tap a settings row.
+    var settingsAwaitRelease by remember { mutableStateOf(false) }
+    val currentState by rememberUpdatedState(state)
+    val currentRecorderLive by rememberUpdatedState(recorderLive)
+
+    fun enterSettings() {
+        // Triple cue first, then discard, then show Settings.
+        Haptics.settingsEntered(context)
+        activity.discardRecording()
+        recorderLive = false
+        holdProgress = 0f
+        settingsAwaitRelease = true
+        state = UiState.SettingsHome
+    }
 
     fun finishRecording(fromTap: Boolean = false) {
         // Stopped cue (tap only): vibrate first, so the feedback says
@@ -248,6 +313,97 @@ private fun WearVoiceScreen(activity: MainActivity) {
         }
     }
 
+    // Hold progress: while a press is down on the recording screen the
+    // fill grows linearly with elapsed hold time; reaching HOLD_MS
+    // enters Settings. A press released early retracts the fill over
+    // RETRACT_MS and leaves the recording untouched.
+    LaunchedEffect(isPressing) {
+        if (isPressing) {
+            val start = pressStartMs
+            while (true) {
+                val elapsed = System.currentTimeMillis() - start
+                holdProgress = (elapsed.toFloat() / HOLD_MS).coerceIn(0f, 1f)
+                if (elapsed >= HOLD_MS) {
+                    enterSettings()
+                    break
+                }
+                delay(16)
+            }
+        } else if (holdProgress > 0f && currentState is UiState.Recording) {
+            val from = holdProgress
+            val t0 = System.currentTimeMillis()
+            while (true) {
+                val k = (System.currentTimeMillis() - t0).toFloat() / RETRACT_MS
+                if (k >= 1f) {
+                    holdProgress = 0f
+                    break
+                }
+                holdProgress = from * (1f - k)
+                delay(16)
+            }
+        }
+    }
+
+    // Settings touch guard fallback: the settings root also clears the
+    // guard when it observes the release; this timeout covers any path
+    // where that event is missed, so Settings can never stay locked.
+    LaunchedEffect(settingsAwaitRelease) {
+        if (settingsAwaitRelease) {
+            delay(2000)
+            settingsAwaitRelease = false
+        }
+    }
+
+    // Settings screens (v8). Reached only via enterSettings(), which
+    // has already discarded the recording; Done finishes the activity,
+    // so leaving Settings never starts a recording.
+    if (state is UiState.SettingsHome || state is UiState.CueEditor) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(settingsAwaitRelease) {
+                    if (settingsAwaitRelease) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.any { !it.pressed && it.previousPressed }) {
+                                    settingsAwaitRelease = false
+                                    break
+                                }
+                            }
+                        }
+                    }
+                }
+        ) {
+            when (val s = state) {
+                UiState.SettingsHome -> SettingsHomeScreen(
+                    startPattern = startPattern,
+                    endPattern = endPattern,
+                    interactive = !settingsAwaitRelease,
+                    onOpenCue = { cue -> state = UiState.CueEditor(cue) },
+                    onReset = {
+                        HapticPrefs.reset(context)
+                        startPattern = HapticPrefs.load(context, CueKind.START)
+                        endPattern = HapticPrefs.load(context, CueKind.END)
+                    },
+                    onDone = { activity.finish() },
+                )
+                is UiState.CueEditor -> CueEditorScreen(
+                    cue = s.cue,
+                    initialPattern = if (s.cue == CueKind.START) startPattern else endPattern,
+                    interactive = !settingsAwaitRelease,
+                    onBack = {
+                        startPattern = HapticPrefs.load(context, CueKind.START)
+                        endPattern = HapticPrefs.load(context, CueKind.END)
+                        state = UiState.SettingsHome
+                    },
+                )
+                else -> Unit
+            }
+        }
+        return
+    }
+
     val (headline, subline, background) = when (val s = state) {
         is UiState.Recording -> Triple(
             "Recording",
@@ -265,18 +421,70 @@ private fun WearVoiceScreen(activity: MainActivity) {
             Color.DarkGray
         )
         is UiState.Error -> Triple("Problem", s.message, Color.DarkGray)
+        UiState.SettingsHome, is UiState.CueEditor ->
+            Triple("", "", Color.DarkGray) // Unreachable: handled above.
+    }
+
+    // Recording-screen gestures (v8), replacing the plain clickable:
+    // - A quick tap (released before the long-press timeout) fires
+    //   onTap on release, exactly the v7 stop-and-send.
+    // - A press still down at the long-press timeout is consumed by
+    //   the (deliberately empty) onLongPress handler, so it can never
+    //   also fire onTap when it is finally released: it has become a
+    //   hold. onPress tracks the press from its real offset; the hold
+    //   LaunchedEffect grows the fill and enters Settings at HOLD_MS.
+    val recordingGestures = Modifier.pointerInput(Unit) {
+        detectTapGestures(
+            onPress = { offset ->
+                if (currentState is UiState.Recording && currentRecorderLive) {
+                    pressOffset = offset
+                    pressStartMs = System.currentTimeMillis()
+                    isPressing = true
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        isPressing = false
+                    }
+                } else {
+                    tryAwaitRelease()
+                }
+            },
+            onTap = {
+                if (currentState is UiState.Recording && currentRecorderLive) {
+                    finishRecording(fromTap = true)
+                }
+            },
+            onLongPress = {
+                // Consumed on purpose; see above. The hold's own action
+                // runs from the onPress state and the hold effect.
+            },
+        )
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(background)
-            .clickable(enabled = state is UiState.Recording && recorderLive) {
-                finishRecording(fromTap = true)
-            }
+            .then(recordingGestures)
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
+        if (state is UiState.Recording && holdProgress > 0f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val corners = listOf(
+                    Offset.Zero,
+                    Offset(size.width, 0f),
+                    Offset(0f, size.height),
+                    Offset(size.width, size.height),
+                )
+                val maxDistance = corners.maxOf { (pressOffset - it).getDistance() }
+                drawCircle(
+                    color = HoldFillColor,
+                    radius = holdProgress * maxDistance,
+                    center = pressOffset,
+                )
+            }
+        }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = headline,
