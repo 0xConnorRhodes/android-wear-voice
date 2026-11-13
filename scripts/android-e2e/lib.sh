@@ -264,6 +264,31 @@ e2e_scroll_to_text() { # TARGET [MAX_TRIES]
     return 1
 }
 
+# Bring a target that sits ABOVE the viewport back on screen. Compose drops
+# off-screen nodes from the dump, and e2e_scroll_to_text treats "not in the
+# dump" as "below", so it swipes the wrong way and can never return to a
+# header button after a scroll to the footer. Swipe the content downward
+# until the text exists, then hand off for the fully-visible adjustment.
+e2e_scroll_up_to_text() { # TARGET [MAX_TRIES]
+    local target="$1" tries="${2:-8}" i size w y
+    size=$(adb_e shell wm size | tr -d '\r' | sed -n 's/.*: \([0-9]*x[0-9]*\).*/\1/p' | tail -1)
+    w=$(printf '%s' "$size" | cut -dx -f1)
+    w=${w:-1080}
+    for i in $(seq 1 "$tries"); do
+        if e2e_text_on_screen "$target"; then
+            e2e_scroll_to_text "$target" 6
+            return 0
+        fi
+        # Left gutter, cycling the start y so one full-width button cannot
+        # eat every swipe. Finger moves down → content moves down.
+        y=$(( 500 + (i % 4) * 180 ))
+        adb_e shell input swipe $(( w / 12 )) "$y" $(( w / 12 )) $(( y + w )) 280
+        sleep 0.4
+    done
+    echo "e2e: could not scroll up to: $target" >&2
+    return 1
+}
+
 # Disable CouchDB sync inside an app that syncs (com.connor.notes). Creates a
 # marker file in the app's private storage; the app checks it before creating
 # its sync engine or scheduling the periodic sync worker (see SyncOptOut in
