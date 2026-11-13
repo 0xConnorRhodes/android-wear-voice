@@ -166,6 +166,32 @@ e2e_tap_text() { # TEXT - tap the center of the matching node
     adb_e shell input tap $center
 }
 
+# Like e2e_tap_text, but matches a node whose text/content-desc
+# CONTAINS the target (for long banner/sentence nodes whose full text
+# the caller only knows a distinctive substring of).
+e2e_tap_text_substring() { # SUBSTRING
+    local center
+    center=$(e2e_dump | E2E_TARGET="$1" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_TARGET"]
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if not any(target in v for v in (tm and tm.group(1), dm and dm.group(1)) if v):
+        continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+sys.exit(f"node not found (substring): {target}")
+')
+    adb_e shell input tap $center
+}
+
 e2e_launch() { # component (pkg/.Activity) or bare package
     if [[ "$1" == */* ]]; then
         local comp="$1"
@@ -264,7 +290,9 @@ e2e_disable_app_sync() { # PKG
 e2e_grant_tree_via_picker() { # PROMPT_TEXT FOLDER_NAME
     local prompt="$1" folder="$2" i tapped=""
     e2e_text_on_screen "$prompt" || return 0
-    e2e_tap_text "$prompt"
+    # The prompt is usually a full sentence; the caller passes a
+    # distinctive substring of it, so tap by substring.
+    e2e_tap_text_substring "$prompt"
     # DocumentsUI's first paint is slow; the listing it opens on shows
     # the top-level folders of internal storage.
     e2e_wait_text "$folder" 30
