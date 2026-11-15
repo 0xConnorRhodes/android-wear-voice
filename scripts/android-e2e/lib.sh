@@ -214,9 +214,21 @@ e2e_screenshot() { # NAME - PNG into $E2E_OUT
     # exec-out screencap prepends a "[Warning] Multiple displays..." text
     # banner to the stream, corrupting the PNG (see the foldables notes in
     # the android-dev skill).
-    adb_e shell "screencap -p /data/local/tmp/e2e_shot.png"
-    adb_e pull /data/local/tmp/e2e_shot.png "$E2E_OUT/$1.png" >/dev/null
-    adb_e shell rm -f /data/local/tmp/e2e_shot.png
+    # Retry: under concurrent pooled instances the guest/adb is briefly
+    # sluggish and a screencap or pull can fail - a silent set -e death
+    # here killed a whole otherwise-green scenario (clock, 2026-11-14).
+    local i
+    for i in 1 2 3; do
+        if adb_e shell "screencap -p /data/local/tmp/e2e_shot.png" \
+            && adb_e pull /data/local/tmp/e2e_shot.png "$E2E_OUT/$1.png" >/dev/null \
+            && [ -s "$E2E_OUT/$1.png" ]; then
+            adb_e shell rm -f /data/local/tmp/e2e_shot.png >/dev/null 2>&1 || true
+            return 0
+        fi
+        sleep 2
+    done
+    echo "e2e: screenshot $1 failed after 3 attempts" >&2
+    return 1
 }
 
 # Swipe a scrolling Compose column until TARGET (text or content-desc) sits
