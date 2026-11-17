@@ -474,3 +474,102 @@ _e2e_posture_reset() {
     adb_e shell wm size reset
     adb_e shell wm density reset
 }
+
+# Screenshot assertion: the STATUS BAR strip must be legible - the system
+# icons (clock left, battery/wifi right) must contrast with whatever the
+# app painted behind them. Catches the white-on-white class of bug: a
+# targetSdk 35 app draws edge to edge, its background runs up under the
+# status bar, and if the app never sets the bar APPEARANCE the platform
+# renders white icons - invisible over the app's white background. Nothing
+# else in the harness can catch this: the icons are SystemUI, not app
+# nodes, so every dump assertion passes; only the pixels are broken.
+#
+# Method (no PIL on any build host - pure-python PNG decode, see
+# apps/android/learnings/e2e-pixel-assertions-without-pil.md): luminance
+# of the strip rows, split into LEFT and RIGHT thirds; the middle third is
+# skipped so a centered camera cutout cannot fake contrast. Each third
+# must have >= E2E_SB_LEGIBLE_FRACTION (default 0.004) of samples deviating
+# >= E2E_SB_LEGIBLE_DELTA (default 60) luminance from that third's median -
+# clock digits and status icons easily clear that; an icon-invisible strip
+# (icons == background) has ~0. Theme-agnostic: dark app + white icons
+# passes, light app + dark icons passes, invisible icons fails.
+e2e_assert_status_bar_legible() { # PNG_PATH [LABEL]
+    local png="$1" label="${2:-$1}" sb out rc
+    sb="$(e2e_status_bar_height)"; sb="${sb:-0}"
+    out=$(E2E_SB_H="$sb" E2E_SB_FRACTION="${E2E_SB_LEGIBLE_FRACTION:-0.004}" \
+        E2E_SB_DELTA="${E2E_SB_LEGIBLE_DELTA:-60}" python3 /dev/stdin "$png" <<'PYEOF'
+import os, struct, sys, zlib
+
+path, sb = sys.argv[1], int(os.environ["E2E_SB_H"])
+fraction, delta = float(os.environ["E2E_SB_FRACTION"]), float(os.environ["E2E_SB_DELTA"])
+data = open(path, "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a png"
+pos, idat, w, h = 8, b"", None, None
+while pos < len(data):
+    (ln,) = struct.unpack(">I", data[pos:pos + 4])
+    typ, chunk = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + ln]
+    pos += 12 + ln
+    if typ == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", chunk[:10])
+        assert depth == 8 and ctype == 6, "expect 8-bit rgba"
+    elif typ == b"IDAT":
+        idat += chunk
+    elif typ == b"IEND":
+        break
+# Sane status-bar height only; a bogus dumpsys number must not eat half the
+# screenshot. Fallback: 5% of frame height.
+if not (0 < sb < 0.15 * h):
+    sb = int(h * 0.05)
+raw = zlib.decompress(idat)
+stride = w * 4
+rows = []
+prev = bytearray(stride)
+p = 0
+for y in range(sb):  # scanlines are top-down: stop after the strip
+    f = raw[p]; p += 1
+    line = bytearray(raw[p:p + stride]); p += stride
+    if f == 1:
+        for i in range(4, stride):
+            line[i] = (line[i] + line[i - 4]) & 0xFF
+    elif f == 2:
+        for i in range(stride):
+            line[i] = (line[i] + prev[i]) & 0xFF
+    elif f == 3:
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif f == 4:
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            b = prev[i]; c = prev[i - 4] if i >= 4 else 0
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            line[i] = (line[i] + pr) & 0xFF
+    rows.append(line)
+    prev = line
+
+def stats(x0, x1):
+    vals = sorted(
+        0.299 * line[x * 4] + 0.587 * line[x * 4 + 1] + 0.114 * line[x * 4 + 2]
+        for line in rows for x in range(x0, x1, 2)
+    )
+    med = vals[len(vals) // 2]
+    dev = sum(1 for v in vals if abs(v - med) >= delta) / len(vals)
+    return med, dev
+
+thirds = [stats(0, w // 3), stats((2 * w) // 3, w)]
+bad = [name for name, t in zip(("left", "right"), thirds) if t[1] < fraction]
+print(
+    "strip h=%d img=%dx%d left(median=%.0f,dev=%.4f) right(median=%.0f,dev=%.4f) "
+    "want dev>=%g" % (sb, w, h, thirds[0][0], thirds[0][1], thirds[1][0], thirds[1][1], fraction)
+)
+if bad:
+    sys.exit("status bar illegible in the %s third (icons match background)" % " and ".join(bad))
+PYEOF
+    ) && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "e2e: FAIL - status bar not legible ($label): $out" >&2
+        return 1
+    fi
+    echo "e2e: ok status bar legible ($label) - $out"
+}
