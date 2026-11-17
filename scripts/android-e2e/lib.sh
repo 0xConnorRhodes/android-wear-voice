@@ -231,6 +231,25 @@ e2e_screenshot() { # NAME - PNG into $E2E_OUT
     return 1
 }
 
+# Dismiss the system "Viewing full screen / To exit, swipe down" immersive
+# cling. Pooled AVDs boot a pristine profile every run, so the first
+# edge-to-edge draw (app home on targetSdk 35) and the first immersive entry
+# (a video player) each pop it once; while it is up its scrim marks the app's
+# nodes invisibleToUser, so every dump/tap silently misfires. Call after
+# e2e_launch and after any transition that enters immersive (e.g. BACK out of
+# a playing video) when nodes start going missing.
+e2e_dismiss_cling() {
+    local i
+    for i in 1 2 3 4 5; do
+        if e2e_text_on_screen "Got it"; then
+            e2e_tap_text "Got it" || true
+            sleep 1
+        fi
+        e2e_text_on_screen "Got it" || return 0
+        sleep 1
+    done
+}
+
 # Swipe a scrolling Compose column until TARGET (text or content-desc) sits
 # fully visible between the status bar and the bottom obstruction (the IME
 # when shown, else near the screen bottom). Compose only puts near-viewport
