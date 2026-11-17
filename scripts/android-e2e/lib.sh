@@ -347,7 +347,12 @@ e2e_scroll_up_to_text() { # TARGET [MAX_TRIES]
 # first launch. Tolerant of the app not being installed (run-as fails).
 e2e_disable_app_sync() { # PKG
     local pkg="$1"
-    adb_e shell "run-as $pkg touch files/e2e_no_sync" >/dev/null 2>&1 || true
+    # mkdir -p files first: on the pooled harness (fresh userdata overlay
+    # every run, or after a pm clear) files/ does not exist until the app's
+    # first launch - a bare `touch files/e2e_no_sync` failed silently (||
+    # true) and the app synced the scratch DB on launch (found when
+    # schedule-deadline pulled other scenarios' zz seeds, 2026-11-17).
+    adb_e shell "run-as $pkg sh -c 'mkdir -p files && touch files/e2e_no_sync'" >/dev/null 2>&1 || true
     # Kill any running instance so the next launch picks the marker up (an
     # already-running process may have created its sync engine before the
     # marker appeared).
