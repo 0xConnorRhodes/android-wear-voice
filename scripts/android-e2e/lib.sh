@@ -232,6 +232,47 @@ e2e_launch() { # component (pkg/.Activity) or bare package
     fi
 }
 
+# Folded foldables: plain screencap grabs a stale display-0 buffer - capture
+# every display and keep the one matching `wm size` (podcasts'
+# 30-fold-queue-icon.sh / movie_player osd-fold-layout.sh pattern, promoted
+# here so new scenarios don't copy it a third time).
+e2e_screenshot_matching_display() { # NAME - PNG into $E2E_OUT
+    local name="$1" want f
+    want=$(adb_e shell wm size | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | head -1)
+    adb_e shell "rm -f /data/local/tmp/e2e_cap*.png" >/dev/null 2>&1 || true
+    for d in $(adb_e shell dumpsys SurfaceFlinger --display-id 2>/dev/null \
+        | grep -oE 'Display [0-9]+' | grep -oE '[0-9]+'); do
+        adb_e shell screencap -d "$d" -p "/data/local/tmp/e2e_cap-$d.png" >/dev/null 2>&1 || true
+    done
+    for f in $(adb_e shell "ls /data/local/tmp/e2e_cap*.png 2>/dev/null" | tr -d '\r'); do
+        adb_e pull "$f" "$E2E_OUT/$(basename "$f")" >/dev/null 2>&1 || true
+    done
+    python3 - "$E2E_OUT" "$want" "$name" <<'PY'
+import os, struct, sys
+out, want, name = sys.argv[1], sys.argv[2], sys.argv[3]
+wx, wy = map(int, want.split("x"))
+match = None
+for fn in sorted(os.listdir(out)):
+    if not (fn.startswith("e2e_cap-") and fn.endswith(".png")):
+        continue
+    p = os.path.join(out, fn)
+    with open(p, "rb") as f:
+        head = f.read(33)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        continue
+    w, h = struct.unpack(">II", head[16:24])
+    if (w, h) == (wx, wy):
+        match = p
+if match is None:
+    sys.exit(f"e2e: no captured display matches wm size {want}")
+os.rename(match, os.path.join(out, name + ".png"))
+for fn in os.listdir(out):
+    if fn.startswith("e2e_cap-"):
+        os.remove(os.path.join(out, fn))
+print(name)
+PY
+}
+
 e2e_screenshot() { # NAME - PNG into $E2E_OUT
     # sdcard + pull, not exec-out streaming: on multi-display AVDs (fold)
     # exec-out screencap prepends a "[Warning] Multiple displays..." text
