@@ -91,8 +91,9 @@ for node in re.finditer(r"<node [^>]*>", xml):
         continue
     x1, y1, x2, y2 = map(int, bm.groups())
     print((x1 + x2) // 2, (y1 + y2) // 2)
-    sys.exit(0)
-sys.exit(f"node not found: {target}")
+    break
+else:
+    sys.exit(f"node not found: {target}")
 '
 }
 
@@ -112,8 +113,9 @@ for node in re.finditer(r"<node [^>]*>", xml):
     if not bm:
         continue
     print(" ".join(bm.groups()))
-    sys.exit(0)
-sys.exit(f"node not found: {target}")
+    break
+else:
+    sys.exit(f"node not found: {target}")
 '
 }
 
@@ -155,8 +157,9 @@ for node in re.finditer(r"<node [^>]*>", xml):
     am = re.search(attr + r"=\"([^\"]*)\"", tag)
     if am:
         print(am.group(1))
-        sys.exit(0)
-sys.exit(f"node not found: {target}")
+        break
+else:
+    sys.exit(f"node not found: {target}")
 '
 }
 
@@ -186,8 +189,9 @@ for node in re.finditer(r"<node [^>]*>", xml):
         continue
     x1, y1, x2, y2 = map(int, bm.groups())
     print((x1 + x2) // 2, (y1 + y2) // 2)
-    sys.exit(0)
-sys.exit(f"node not found (substring): {target}")
+    break
+else:
+    sys.exit(f"node not found (substring): {target}")
 ')
     adb_e shell input tap $center
 }
@@ -422,8 +426,9 @@ for node in re.finditer(r"<node [^>]*>", xml):
         continue
     x1, y1, x2, y2 = map(int, bm.groups())
     print((x1 + x2) // 2, (y1 + y2) // 2)
-    sys.exit(0)
-sys.exit(f"node not found (desc): {target}")
+    break
+else:
+    sys.exit(f"node not found (desc): {target}")
 ')
     adb_e shell input tap $center
 }
