@@ -97,6 +97,56 @@ else:
 '
 }
 
+# Display size as "W H" from wm size, read fresh on every call.
+e2e_disp_size() {
+    local s
+    s=$(adb_e shell wm size | tr -dc '0-9x')
+    echo "${s%x*} ${s#*x}"
+}
+
+# Type the fixture feed URL into the add-feed dialog and subscribe.
+# Pooled-AVD IMEs drop characters under host load (v88 learning): verify
+# the field contents from the dump, clear + retype on truncation, and give
+# up loudly after three attempts.
+e2e_subscribe_feed_url() { # URL
+    local url="$1" i
+    for i in 1 2 3; do
+        adb_e shell "input text '$url'"
+        sleep 1
+        if e2e_dump | grep -q "text=\"$url\""; then
+            e2e_tap_text "Subscribe"
+            return 0
+        fi
+        # truncated: cursor sits at the typed end - wipe the field and retry
+        adb_e shell input keyevent 123   # MOVE_END
+        for _ in $(seq 1 40); do adb_e shell input keyevent 67; done  # DEL
+    done
+    echo "e2e: FAIL - IME kept dropping characters typing $url" >&2
+    exit 1
+}
+
+# Posture-adaptive player gestures. The phone-fixed coordinates these
+# replace (y=2250 on a 1080x2340 display) MISS on the unfolded fold
+# (2076x2152 - the start y is past the bottom edge, so Android cancels the
+# gesture and the queue sheet never opens). y = h-140 clears the gesture
+# pill on every posture; fractions track the original phone proportions.
+e2e_swipe_player_up() { # swipe up on the player's lower strip → queue sheet
+    local w h; read -r w h <<< "$(e2e_disp_size)"
+    adb_e shell input swipe $((w / 2)) $((h - 140)) $((w / 2)) $((h * 30 / 100)) 300
+}
+e2e_swipe_player_up_short() { # ~300px upward swipe (sheet commit threshold)
+    local w h; read -r w h <<< "$(e2e_disp_size)"
+    adb_e shell input swipe $((w / 2)) $((h - 140)) $((w / 2)) $((h - 440)) 250
+}
+e2e_swipe_player_down() { # swipe down on the player cover → collapse to list
+    local w h; read -r w h <<< "$(e2e_disp_size)"
+    adb_e shell input swipe $((w / 2)) $((h * 38 / 100)) $((w / 2)) $((h - 140)) 300
+}
+e2e_swipe_player_left() { # horizontal swipe on the lower strip (no-op check)
+    local w h; read -r w h <<< "$(e2e_disp_size)"
+    adb_e shell input swipe $((w * 79 / 100)) $((h - 140)) $((w * 14 / 100)) $((h - 140)) 250
+}
+
 # Center of the Nth node (1-based) whose text/content-desc contains TARGET -
 # for titles that legitimately appear twice (queue sheet: the NOW PLAYING
 # card shows the current episode's title AND it can sit in UP NEXT).
