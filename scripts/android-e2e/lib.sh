@@ -97,6 +97,35 @@ else:
 '
 }
 
+# Center of the Nth node (1-based) whose text/content-desc contains TARGET -
+# for titles that legitimately appear twice (queue sheet: the NOW PLAYING
+# card shows the current episode's title AND it can sit in UP NEXT).
+e2e_node_center_nth() { # TARGET N
+    e2e_dump | E2E_TARGET="$1" E2E_N="$2" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_TARGET"]
+nth = int(os.environ["E2E_N"])
+seen = 0
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if target not in (tm and tm.group(1), dm and dm.group(1)):
+        continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    seen += 1
+    if seen < nth:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+sys.exit(f"node not found: {target} #{nth}")
+'
+}
+
 # Bounds of the node with text/content-desc == TARGET, printed as "x1 y1 x2 y2".
 e2e_node_bounds() { # TARGET
     e2e_dump | E2E_TARGET="$1" python3 -c '
