@@ -731,3 +731,35 @@ PYEOF
     fi
     echo "e2e: ok status bar legible ($label) - $out"
 }
+
+# ---- foldable posture primitives (file_manager 05-open-external originals,
+# promoted here so a second posture-aware scenario doesn't copy them) ----
+
+e2e_is_fold_avd() { # true when the AVD exposes >= 2 displays (fold profile)
+    local n
+    n=$(adb_e shell dumpsys SurfaceFlinger --display-id 2>/dev/null |
+        grep -oE '[0-9]{15,}' | sort -u | grep -c . || true)
+    [ "$n" -ge 2 ]
+}
+
+e2e_set_posture() { # CLOSED|OPENED - real fold state on a fold AVD
+    if [ "$1" = "CLOSED" ]; then adb_e emu fold; else adb_e emu unfold; fi
+    sleep 3
+}
+
+# Screenshot the ACTIVE display. While a fold AVD is folded, display 0 is
+# black/stale (skill: foldables notes) - pass the cover display id explicitly.
+e2e_shot_active_display() { # NAME - PNG into $E2E_OUT
+    local name="$1" display_arg="" ids n
+    ids=$(adb_e shell dumpsys SurfaceFlinger --display-id 2>/dev/null |
+        grep -oE '[0-9]{15,}' | sort -u)
+    n=$(echo "$ids" | grep -c . || true)
+    if [ "$n" -ge 2 ] && adb_e shell cmd device_state print-state 2>/dev/null | grep -q "CLOSED"; then
+        display_arg="-d $(echo "$ids" | tail -1)"
+    fi
+    adb_e shell screencap $display_arg -p /data/local/tmp/e2e_shot.png
+    adb_e pull /data/local/tmp/e2e_shot.png "$E2E_OUT/$name.png" >/dev/null
+    adb_e shell rm -f /data/local/tmp/e2e_shot.png >/dev/null 2>&1 || true
+    head -c 4 "$E2E_OUT/$name.png" | od -An -tx1 | grep -q "89 50 4e 47" \
+        || { echo "e2e: screenshot $name is not a PNG" >&2; return 1; }
+}
