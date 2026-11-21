@@ -763,3 +763,63 @@ e2e_shot_active_display() { # NAME - PNG into $E2E_OUT
     head -c 4 "$E2E_OUT/$name.png" | od -An -tx1 | grep -q "89 50 4e 47" \
         || { echo "e2e: screenshot $name is not a PNG" >&2; return 1; }
 }
+
+# Median RGB of a 5x5 patch at one PNG coordinate (pure-python decode, no
+# PIL - same decoder family as e2e_assert_status_bar_legible; the 5x5 median
+# dodges antialiased glyph edges). Prints "R G B".
+e2e_pixel_rgb() { # PNG X Y
+    E2E_PX_X="$2" E2E_PX_Y="$3" python3 /dev/stdin "$1" <<'PYEOF'
+import os, struct, sys, zlib
+x, y = int(os.environ["E2E_PX_X"]), int(os.environ["E2E_PX_Y"])
+data = open(sys.argv[1], "rb").read()
+assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a png"
+pos, idat, w, h = 8, b"", None, None
+while pos < len(data):
+    (ln,) = struct.unpack(">I", data[pos:pos + 4])
+    typ, chunk = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + ln]
+    pos += 12 + ln
+    if typ == b"IHDR":
+        w, h, depth, ctype = struct.unpack(">IIBB", chunk[:10])
+        assert depth == 8 and ctype == 6, "expect 8-bit rgba"
+    elif typ == b"IDAT":
+        idat += chunk
+    elif typ == b"IEND":
+        break
+raw = zlib.decompress(idat)
+stride = w * 4
+rows = []
+prev = bytearray(stride)
+p = 0
+for yy in range(min(y + 3, h)):
+    f = raw[p]; p += 1
+    line = bytearray(raw[p:p + stride]); p += stride
+    if f == 1:
+        for i in range(4, stride):
+            line[i] = (line[i] + line[i - 4]) & 0xFF
+    elif f == 2:
+        for i in range(stride):
+            line[i] = (line[i] + prev[i]) & 0xFF
+    elif f == 3:
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+    elif f == 4:
+        for i in range(stride):
+            a = line[i - 4] if i >= 4 else 0
+            b = prev[i]; c = prev[i - 4] if i >= 4 else 0
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+            line[i] = (line[i] + pr) & 0xFF
+    rows.append(line)
+    prev = line
+vals = [[], [], []]
+for dy in (-2, -1, 0, 1, 2):
+    for dx in (-2, -1, 0, 1, 2):
+        px = min(max(x + dx, 0), w - 1)
+        py = min(max(y + dy, 0), len(rows) - 1)
+        line = rows[py]
+        for c in range(3):
+            vals[c].append(line[px * 4 + c])
+print(" ".join(str(sorted(v)[len(v) // 2]) for v in vals))
+PYEOF
+}
