@@ -97,11 +97,15 @@ else:
 '
 }
 
-# Display size as "W H" from wm size, read fresh on every call.
+# Display size as "W H" from wm size, read fresh on every call. When a
+# wm-size override is active the raw output carries BOTH the physical and
+# override lines; stripping non-digits glues them together ("1080x23402076")
+# and callers' arithmetic blows up - so parse per-line and prefer the
+# OVERRIDE (the effective display), falling back to physical.
 e2e_disp_size() {
     local s
-    s=$(adb_e shell wm size | tr -dc '0-9x')
-    echo "${s%x*} ${s#*x}"
+    s=$(adb_e shell wm size 2>/dev/null | tr -d '\r' | sed -nE 's/.*(Override|Physical) size: ([0-9]+x[0-9]+).*/\2/p' | tail -1)
+    echo "${s%%x*} ${s#*x}"
 }
 
 # Type the fixture feed URL into the add-feed dialog and subscribe.
