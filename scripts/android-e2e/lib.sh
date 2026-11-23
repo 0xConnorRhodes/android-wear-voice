@@ -74,6 +74,22 @@ e2e_assert_text() { # SUBSTRING - immediate check, no polling
     }
 }
 
+# Poll until SUBSTRING is GONE (recomposition lag right after a
+# navigation/mutation makes an immediate assert flaky), then it must
+# really be absent.
+e2e_wait_gone() { # SUBSTRING [TIMEOUT_S]
+    local text="$1" timeout="${2:-10}" waited=0
+    while true; do
+        if ! e2e_text_on_screen "$text"; then return 0; fi
+        if [ "$waited" -ge "$timeout" ]; then
+            echo "e2e: timed out after ${timeout}s waiting for text to clear: $text" >&2
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
 # Center of the node with text/content-desc == TARGET, printed as "x y".
 e2e_node_center() { # TARGET
     e2e_dump | E2E_TARGET="$1" python3 -c '
