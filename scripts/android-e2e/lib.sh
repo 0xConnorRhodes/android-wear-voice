@@ -83,6 +83,7 @@ e2e_wait_gone() { # SUBSTRING [TIMEOUT_S]
         if ! e2e_text_on_screen "$text"; then return 0; fi
         if [ "$waited" -ge "$timeout" ]; then
             echo "e2e: timed out after ${timeout}s waiting for text to clear: $text" >&2
+            e2e_dump | head -c 4000 >&2 || true
             return 1
         fi
         sleep 1
