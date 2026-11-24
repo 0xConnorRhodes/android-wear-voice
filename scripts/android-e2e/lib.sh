@@ -780,23 +780,23 @@ e2e_player_paused() { # [STRICT=1]
 # Center of the node with CONTENT_DESC in ALREADY-CAPTURED dump xml.
 # Prints "x y"; empty when absent. (lib-local so scenarios need no copy.)
 _e2e_center_from() { # XML CONTENT_DESC
-    printf '%s' "$1" | E2E_TARGET="$2" python3 -c '
+    E2E_XML="$1" E2E_TARGET="$2" python3 /dev/stdin <<'PYEOF'
 import os, re, sys
-xml = sys.stdin.read()
+xml = os.environ["E2E_XML"]
 target = os.environ["E2E_TARGET"]
 for node in re.finditer(r"<node [^>]*>", xml):
     tag = node.group(0)
-    tm = re.search(r"text="([^"]*)"", tag)
-    dm = re.search(r"content-desc="([^"]*)"", tag)
+    tm = re.search('text="([^"]*)"', tag)
+    dm = re.search('content-desc="([^"]*)"', tag)
     if target not in (tm and tm.group(1), dm and dm.group(1)):
         continue
-    bm = re.search(r"bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"", tag)
+    bm = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tag)
     if not bm:
         continue
     x1, y1, x2, y2 = map(int, bm.groups())
     print((x1 + x2) // 2, (y1 + y2) // 2)
     sys.exit(0)
-'
+PYEOF
 }
 
 # Pause the foreground player video deterministically and seed the cached
