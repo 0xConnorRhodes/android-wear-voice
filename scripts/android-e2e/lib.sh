@@ -753,6 +753,103 @@ PYEOF
     echo "e2e: ok status bar legible ($label) - $out"
 }
 
+# ---- video-player pause primitives (fullscreen-fold originals; pip.sh and
+# any scenario that must dump a PLAYING player share them). The player OSD
+# auto-hides 3s into playback and uiautomator dumps land too late to beat
+# it, so the reliable order is: probe -> media-session dispatch -> shade
+# media card -> show-OSD-kept-alive-by-gutter-taps, then tap Pause by the
+# bounds from a dump that could finally land.
+
+# True when the first seek-time text in the dump is present and unchanged
+# across 1.3s (playback paused). With STRICT=1 a missing time text counts
+# as "not paused" instead of giving up.
+e2e_player_paused() { # [STRICT=1]
+    local t1 t2 tries=0 strict="${STRICT:-0}"
+    while :; do
+        t1=$(e2e_dump | grep -oE 'text="[0-9]+:[0-9][0-9]?"' | head -1)
+        [ -n "$t1" ] && break
+        tries=$((tries + 1))
+        [ "$tries" -ge 3 ] && { [ "$strict" = "1" ] && return 1 || return 0; }
+        sleep 1
+    done
+    sleep 1.3
+    t2=$(e2e_dump | grep -oE 'text="[0-9]+:[0-9][0-9]?"' | head -1)
+    [ -n "$t1" ] && [ "$t1" = "$t2" ]
+}
+
+# Center of the node with CONTENT_DESC in ALREADY-CAPTURED dump xml.
+# Prints "x y"; empty when absent. (lib-local so scenarios need no copy.)
+_e2e_center_from() { # XML CONTENT_DESC
+    printf '%s' "$1" | E2E_TARGET="$2" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_TARGET"]
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text="([^"]*)"", tag)
+    dm = re.search(r"content-desc="([^"]*)"", tag)
+    if target not in (tm and tm.group(1), dm and dm.group(1)):
+        continue
+    bm = re.search(r"bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    sys.exit(0)
+'
+}
+
+# Pause the foreground player video deterministically and seed the cached
+# Pause coordinate into E2E_PAUSE_CACHE (default /tmp/e2e-pause-center).
+# Callers keep their own OSD loop afterwards; the cache lets them show
+# controls + pause inside the 3s auto-hide window without dumping.
+e2e_player_pause() { # [CACHE_FILE]
+    local i k xml c bg dim W H cache="${1:-/tmp/e2e-pause-center}"
+    STRICT=1 e2e_player_paused && { [ -s "$cache" ] || echo "" > "$cache"; return 0; }
+    for i in 1 2; do
+        adb_e shell cmd media_session dispatch pause >/dev/null 2>&1 || true
+        sleep 2.5
+        STRICT=1 e2e_player_paused && return 0
+    done
+    if adb_e shell cmd statusbar expand-notifications >/dev/null 2>&1; then
+        sleep 1.5
+        if e2e_tap_text "Pause" 2>/dev/null; then
+            sleep 1
+            adb_e shell input keyevent 4 >/dev/null 2>&1 || true
+            sleep 1
+            STRICT=1 e2e_player_paused && return 0
+        fi
+        adb_e shell input keyevent 4 >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    dim=$(adb_e shell wm size | tr -dc '0-9x'); W=${dim%%x*}; H=${dim##*x}
+    for i in 1 2 3; do
+        adb_e shell input tap $((W / 2)) $((H * 47 / 100))
+        ( for k in 1 2 3 4 5 6 7 8; do
+              adb_e shell input tap 30 $((H - 60)) >/dev/null 2>&1
+              sleep 1.5
+          done ) &
+        bg=$!
+        xml=$(e2e_dump) || xml=""
+        wait "$bg" || true
+        if printf '%s' "$xml" | grep -q 'text="Got it"'; then
+            c=$(_e2e_center_from "$xml" "Got it")
+            [ -n "$c" ] && adb_e shell input tap $c
+            sleep 1.5
+            continue
+        fi
+        [ -n "$xml" ] || continue
+        c=$(_e2e_center_from "$xml" "Pause")
+        if [ -n "$c" ]; then
+            echo "$c" > "$cache"
+            adb_e shell input tap $c
+            sleep 1
+            STRICT=1 e2e_player_paused && return 0
+        fi
+    done
+    return 1
+}
+
 # ---- foldable posture primitives (file_manager 05-open-external originals,
 # promoted here so a second posture-aware scenario doesn't copy them) ----
 
