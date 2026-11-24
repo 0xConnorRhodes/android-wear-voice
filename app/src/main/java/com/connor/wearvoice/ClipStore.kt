@@ -19,6 +19,35 @@ object ClipStore {
     fun fileFor(context: Context, clipId: String): File =
         File(pendingDir(context), "$clipId.ogg")
 
+    fun recordedAtFile(context: Context, clipId: String): File =
+        File(pendingDir(context), "$clipId.recorded_at")
+
+    /**
+     * Stamps the clip with the moment recording started (device wall
+     * clock, epoch millis). Written once, at record time, and never
+     * rewritten: every upload attempt, the first try and every
+     * WorkManager retry, reads this same value back and sends it as
+     * recorded_at_ms, so the server delivers clips in the order they
+     * were recorded, not the order uploads happen to complete.
+     */
+    fun stampRecordedAt(context: Context, clipId: String, recordedAtMs: Long) {
+        recordedAtFile(context, clipId).writeText(recordedAtMs.toString())
+    }
+
+    /** The stamp written at record time, or null for clips recorded
+     * before stamps existed (their uploads omit the field and the
+     * server falls back to arrival order). */
+    fun recordedAtMs(context: Context, clipId: String): Long? =
+        try {
+            recordedAtFile(context, clipId)
+                .takeIf { it.isFile }
+                ?.readText()
+                ?.trim()
+                ?.toLongOrNull()
+        } catch (e: Exception) {
+            null
+        }
+
     fun pendingClipIds(context: Context): List<String> =
         pendingDir(context).listFiles()
             ?.filter { it.isFile && it.extension == "ogg" }

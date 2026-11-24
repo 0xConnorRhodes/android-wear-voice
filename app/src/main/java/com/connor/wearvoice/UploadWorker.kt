@@ -19,6 +19,11 @@ import java.util.concurrent.TimeUnit
  * it, so a retry after an ambiguous failure can never post the same
  * command twice.
  *
+ * Every attempt also sends the clip's record-time stamp
+ * (ClipStore.recordedAtMs, captured once when recording started) as
+ * the recorded_at_ms form field; the server delivers clips in that
+ * order, so a retry keeps the clip's original place in the sequence.
+ *
  * Result policy: 2xx deletes the clip (done). 4xx is permanent (bad
  * token, oversized clip): fail without retrying, clip kept on disk for
  * diagnosis. 5xx and network errors retry with backoff; the network
@@ -38,6 +43,7 @@ class UploadWorker(context: Context, params: WorkerParameters) :
             when {
                 code in 200..299 -> {
                     file.delete()
+                    ClipStore.recordedAtFile(applicationContext, clipId).delete()
                     Result.success()
                 }
                 code in 400..499 -> Result.failure()
@@ -59,19 +65,11 @@ class UploadWorker(context: Context, params: WorkerParameters) :
             setRequestProperty("x-wear-token", BuildConfig.WEAR_VOICE_TOKEN)
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
+        // Read the stamp fresh on every attempt: it is the value
+        // written once at record time, so a retry sends it verbatim.
+        val recordedAtMs = ClipStore.recordedAtMs(applicationContext, clipId)
         conn.outputStream.use { out ->
-            fun line(s: String) = out.write("$s\r\n".toByteArray(Charsets.UTF_8))
-            line("--$boundary")
-            line("Content-Disposition: form-data; name=\"clip_id\"")
-            line("")
-            line(clipId)
-            line("--$boundary")
-            line("Content-Disposition: form-data; name=\"file\"; filename=\"$clipId.ogg\"")
-            line("Content-Type: audio/ogg")
-            line("")
-            file.inputStream().use { it.copyTo(out) }
-            out.write("\r\n".toByteArray(Charsets.UTF_8))
-            line("--$boundary--")
+            out.write(buildMultipartBody(boundary, clipId, file, recordedAtMs))
         }
         return conn.responseCode
     }
@@ -79,6 +77,41 @@ class UploadWorker(context: Context, params: WorkerParameters) :
     companion object {
         const val KEY_CLIP_ID = "clip_id"
         const val TAG = "wear-voice-upload"
+
+        /**
+         * The exact multipart body POSTed to /wear/voice: clip_id, the
+         * audio, and, when the clip has one, its record-time stamp.
+         * No source part: the server defaults source to "watch" for
+         * this app. Extracted as a pure function so tests can pin the
+         * wire format the server shares with the phone app.
+         */
+        internal fun buildMultipartBody(
+            boundary: String,
+            clipId: String,
+            audio: File,
+            recordedAtMs: Long? = null,
+        ): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            fun line(s: String) = out.write("$s\r\n".toByteArray(Charsets.UTF_8))
+            line("--$boundary")
+            line("Content-Disposition: form-data; name=\"clip_id\"")
+            line("")
+            line(clipId)
+            if (recordedAtMs != null) {
+                line("--$boundary")
+                line("Content-Disposition: form-data; name=\"recorded_at_ms\"")
+                line("")
+                line(recordedAtMs.toString())
+            }
+            line("--$boundary")
+            line("Content-Disposition: form-data; name=\"file\"; filename=\"$clipId.ogg\"")
+            line("Content-Type: audio/ogg")
+            line("")
+            audio.inputStream().use { it.copyTo(out) }
+            out.write("\r\n".toByteArray(Charsets.UTF_8))
+            line("--$boundary--")
+            return out.toByteArray()
+        }
 
         fun enqueue(context: Context, clipId: String) {
             val constraints = Constraints.Builder()

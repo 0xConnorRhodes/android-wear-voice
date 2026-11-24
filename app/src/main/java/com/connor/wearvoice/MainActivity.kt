@@ -112,6 +112,10 @@ open class MainActivity : ComponentActivity() {
     fun startRecording(onError: (String) -> Unit): Boolean {
         val clipId = ClipStore.newClipId()
         val file = ClipStore.fileFor(this, clipId)
+        // The clip's record-time stamp: captured once, at the moment
+        // recording starts, persisted with the clip, and sent on every
+        // upload attempt so the server can deliver in record order.
+        var recordedAtMs = 0L
         val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             MediaRecorder(this)
         } else {
@@ -128,6 +132,7 @@ open class MainActivity : ComponentActivity() {
             rec.setMaxDuration(MAX_RECORD_MS)
             rec.setOutputFile(file.absolutePath)
             rec.prepare()
+            recordedAtMs = System.currentTimeMillis()
             rec.start()
         } catch (e: Exception) {
             rec.release()
@@ -138,6 +143,7 @@ open class MainActivity : ComponentActivity() {
         recorder = rec
         currentClipId = clipId
         currentFile = file
+        ClipStore.stampRecordedAt(this, clipId, recordedAtMs)
         // Ready cue: the recorder is actually running, so dictation can
         // start without looking. This is the one place
         // recording starts, so every entry point gets the cue: the
@@ -165,6 +171,7 @@ open class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             // Too short to be a valid clip; drop it.
             file?.delete()
+            clipId?.let { ClipStore.recordedAtFile(this, it).delete() }
             rec.release()
             throw e
         }
@@ -182,6 +189,7 @@ open class MainActivity : ComponentActivity() {
     fun discardRecording() {
         val rec = recorder ?: return
         recorder = null
+        val clipId = currentClipId
         val file = currentFile
         currentClipId = null
         currentFile = null
@@ -192,6 +200,7 @@ open class MainActivity : ComponentActivity() {
         }
         rec.release()
         file?.delete()
+        clipId?.let { ClipStore.recordedAtFile(this, it).delete() }
         Log.i(
             "WearVoiceHaptics",
             "recordingDiscarded: clip file deleted, upload not enqueued",

@@ -2,6 +2,25 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Voice commands now arrive in the order you recorded them
+<2026-11-24 Tue>
+
+The watch now stamps every clip at the moment recording starts
+(device wall clock) and sends that stamp with the upload, on the
+first attempt and on every retry, unchanged. The stamp is stored
+beside the queued clip, so it survives retries, the app closing,
+and the watch rebooting. The server already held a clip's delivery
+until every earlier-recorded clip still being processed had been
+delivered, but the watch never sent a stamp, so its clips ordered
+by arrival time instead: a clip recorded first whose upload failed
+and retried could arrive after a later clip and be delivered out of
+order. Now watch messages arrive in record order, including when a
+backlog of queued clips drains after the watch reconnects. A clip
+stuck on the server can delay a later one by at most four minutes,
+never indefinitely.
+
+No visible change in the app itself.
+
 * Start and stop cues both default to Double
 <2026-11-12 Thu>
 
