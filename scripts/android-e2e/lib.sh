@@ -241,6 +241,38 @@ e2e_assert_below_status_bar() { # TARGET
     fi
 }
 
+# Deterministic "fully on screen, no scrolling" check (gardening 2026-11-26,
+# generalizing the notes schedule-deadline v105 Insert assert). Performs NO
+# scrolling: it reads the node's bounds from one dump and the display size,
+# and fails unless the whole rect is inside the viewport (0<=x1, 0<=y1,
+# x2<=W, y2<=H, non-empty). The failure message carries the control's
+# VISIBLE height (the part of its height inside the viewport, so a clipped
+# control reads e.g. 49px of its full height) and the screen size. Use it
+# on an overlay's primary/last control (a sheet's bottom row, a dialog's
+# Save) instead of an outcome tap: an injected tap lands on a partly
+# clipped button and passes while a finger cannot reach it.
+e2e_assert_fully_visible() { # TARGET
+    local target="$1" bounds x1 y1 x2 y2 w h vis_h vis_w
+    bounds="$(e2e_node_bounds "$target")"
+    read -r w h <<< "$(e2e_disp_size)"
+    # No bounds in the dump means the control is not laid out on screen at
+    # all (below a sheet fold it never enters the tree): that is a fail,
+    # never a pass - empty arithmetic would otherwise slip through.
+    if ! [[ "$bounds" =~ ^[0-9-]+\ [0-9-]+\ [0-9-]+\ [0-9-]+$ ]]; then
+        echo "e2e: FAIL - '$target' has no bounds in the dump (not on screen without scrolling; screen ${w}x${h})" >&2
+        return 1
+    fi
+    read -r x1 y1 x2 y2 <<< "$bounds"
+    vis_h=$(( (y2 < h ? y2 : h) - (y1 > 0 ? y1 : 0) )); [ "$vis_h" -lt 0 ] && vis_h=0
+    vis_w=$(( (x2 < w ? x2 : w) - (x1 > 0 ? x1 : 0) )); [ "$vis_w" -lt 0 ] && vis_w=0
+    if [ "$x1" -lt 0 ] || [ "$y1" -lt 0 ] || [ "$x2" -gt "$w" ] || [ "$y2" -gt "$h" ] \
+        || [ "$x2" -le "$x1" ] || [ "$y2" -le "$y1" ]; then
+        echo "e2e: FAIL - '$target' not fully visible without scrolling (bounds $x1,$y1-$x2,$y2, visible ${vis_w}x${vis_h}px of $((x2 - x1))x$((y2 - y1))px, screen ${w}x${h})" >&2
+        return 1
+    fi
+    echo "e2e: ok - '$target' fully visible without scrolling (bounds $x1,$y1-$x2,$y2, screen ${w}x${h})"
+}
+
 # Assert a node's boolean attribute (checked/enabled/…) - attribute order in
 # the dump is not guaranteed, so extract the whole tag first.
 e2e_node_attr() { # TARGET ATTR -> prints value
