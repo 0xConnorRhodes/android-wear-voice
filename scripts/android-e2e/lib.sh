@@ -909,6 +909,84 @@ e2e_player_pause() { # [CACHE_FILE]
     return 1
 }
 
+# Tap BUTTON in the list row whose title is ANCHOR, both read from ONE
+# dump per attempt (a find-in-A, tap-in-B pair races any list that
+# re-sorts), swiping up and retrying when the pair is not on screen.
+# (personal_app_manager smoke.sh original, promoted for install-anr.sh.)
+e2e_tap_row_button() { # ANCHOR_TEXT BUTTON_TEXT [MAX_TRIES]
+    local anchor="$1" button="$2" tries="${3:-6}" dumpf="$E2E_OUT/dump-row.xml" c i w
+    for i in $(seq 1 "$tries"); do
+        e2e_dump > "$dumpf" || true
+        c=$(python3 - "$dumpf" "$anchor" "$button" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+nodes = [(m.group(1), int(m.group(3)), (int(m.group(2)) + int(m.group(4))) // 2, (int(m.group(3)) + int(m.group(5))) // 2)
+         for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t)]
+anchor_y = next((y for txt, y, cx, cy in nodes if txt == sys.argv[2]), None)
+if anchor_y is not None:
+    below = [(y, cx, cy) for txt, y, cx, cy in nodes if txt == sys.argv[3] and y > anchor_y]
+    if below:
+        y, cx, cy = min(below)
+        print(f"{cx} {cy}")
+PY
+)
+        if [ -n "$c" ]; then adb_e shell input tap $c; return 0; fi
+        read -r w _ <<< "$(e2e_disp_size)"
+        adb_e shell input swipe $(( w / 2 )) 1800 $(( w / 2 )) 900 300 </dev/null; sleep 1
+    done
+    echo "e2e: no '$button' button in '$anchor' row after $tries tries" >&2
+    return 1
+}
+
+# ---- Shizuku on the emulator (audio_preamp 04-safety original, promoted so
+# a second Shizuku-dependent scenario does not copy it) ----
+#
+# Two steps, because order matters: e2e_shizuku_install puts the manager
+# APK on the device (pinned release, cached under ~/.cache/android-e2e; it
+# also DEFINES the runtime permission moe.shizuku.manager.permission.API_V23,
+# so `pm grant` of it fails until this ran) and reaps a stale
+# shizuku_server from a --keep-emulator reuse (same uid, no root needed).
+# Then `pm grant <pkg> moe.shizuku.manager.permission.API_V23`. THEN
+# e2e_shizuku_server_start launches shizuku_server as the SHELL uid from
+# adb (what the manager's "start via adb" does) and waits until ps shows
+# it: a server that was already running keeps answering "denied" to the app
+# for a grant made after it started (probed 2026-12-02). adbd RULE: never
+# switch adb root/unroot after the server starts - restarting adbd kills
+# its orphaned children, the server included.
+e2e_shizuku_install() {
+    local SZ=moe.shizuku.privileged.api ver=v13.6.0
+    local url="https://github.com/RikkaApps/Shizuku/releases/download/$ver/shizuku-v13.6.0.r1086.2650830c-release.apk"
+    local sha=6e273ab0e991c4e79bc8b1bbb9b9dd739ccac1a8712a541a214078886b7b790f
+    local cachedir="${XDG_CACHE_HOME:-$HOME/.cache}/android-e2e" i apkdir abi
+    local apk="$cachedir/shizuku-$ver.apk"
+    if ! adb_e shell pm path "$SZ" </dev/null 2>/dev/null | grep -q '^package:'; then
+        mkdir -p "$cachedir"
+        if [ ! -s "$apk" ] || ! echo "$sha  $apk" | sha256sum -c --quiet >/dev/null 2>&1; then
+            curl -sL --fail -o "$apk" "$url" || { echo "e2e: Shizuku download failed: $url" >&2; return 1; }
+        fi
+        echo "$sha  $apk" | sha256sum -c --quiet || { echo "e2e: Shizuku APK checksum mismatch" >&2; return 1; }
+        adb_e install -r -g "$apk" >/dev/null </dev/null
+    fi
+    adb_e shell "pkill -f shizuku_server" </dev/null >/dev/null 2>&1 || true
+}
+
+e2e_shizuku_server_start() {
+    local SZ=moe.shizuku.privileged.api i apkdir abi
+    adb_e shell "pkill -f shizuku_server" </dev/null >/dev/null 2>&1 || true
+    apkdir=$(adb_e shell pm path "$SZ" </dev/null | head -1 | tr -d '\r' | sed 's/^package://' | xargs dirname)
+    abi=$(adb_e shell getprop ro.product.cpu.abi </dev/null | tr -d '\r')
+    adb_e shell "setsid $apkdir/lib/$abi/libshizuku.so >/dev/null 2>&1 < /dev/null &" </dev/null || true
+    for i in $(seq 1 20); do
+        adb_e shell "ps -A | grep -c shizuku_server" </dev/null 2>/dev/null | grep -q '[1-9]' && return 0
+        sleep 1
+    done
+    echo "e2e: shizuku_server did not start (ps shows none after 20s)" >&2
+    return 1
+}
+
+# Install + start in one go, for scenarios that need no grant in between.
+e2e_shizuku_start() { e2e_shizuku_install && e2e_shizuku_server_start; }
+
 # ---- foldable posture primitives (file_manager 05-open-external originals,
 # promoted here so a second posture-aware scenario doesn't copy them) ----
 
