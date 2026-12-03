@@ -1078,3 +1078,89 @@ for dy in (-2, -1, 0, 1, 2):
 print(" ".join(str(sorted(v)[len(v) // 2]) for v in vals))
 PYEOF
 }
+
+# Strongest luminance deviation from the median inside a rectangle of a
+# screenshot: how "inky" the glyph cores or icon strokes drawn there are
+# (median = the region's background). For "is this dimmed": text at 62%
+# alpha over the background reads about 0.62x the full-strength label's
+# value, in either theme - which the dump cannot show, alpha is not a node
+# attribute. Feed it a node's bounds (e2e_node_bounds). Prints 0..255.
+# ffmpeg does the decode (same as pic_slides/01-slideshow-settled.sh): a
+# screencap picks PNG row filters by content, all five types occur in one
+# capture, and a hand-rolled pure-python unfilter costs seconds per Paeth
+# row here where the status-bar decoder above only ever walks a few rows.
+# Worked example: movie_player/played-gray.sh.
+e2e_ink_contrast() { # PNG X1 Y1 X2 Y2
+    python3 /dev/stdin "$@" <<'PYEOF'
+import struct, subprocess, sys
+path, x1, y1, x2, y2 = sys.argv[1], *map(int, sys.argv[2:6])
+w, h = struct.unpack(">II", open(path, "rb").read(24)[16:24])  # IHDR
+if not (0 <= x1 < x2 <= w and 0 <= y1 < y2 <= h):
+    sys.exit(f"e2e: region {x1},{y1}-{x2},{y2} lies outside the {w}x{h} capture")
+raw = subprocess.run(
+    ["ffmpeg", "-v", "error", "-i", path,
+     "-vf", f"crop={x2 - x1}:{y2 - y1}:{x1}:{y1}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    capture_output=True, check=True).stdout
+lums = sorted((299 * raw[i] + 587 * raw[i + 1] + 114 * raw[i + 2]) // 1000
+              for i in range(0, len(raw), 3))
+med = lums[len(lums) // 2]
+print(max(abs(lums[0] - med), abs(lums[-1] - med)))
+PYEOF
+}
+
+# Flip the system dark theme and wait until it sticks (movie_player
+# browser-theme.sh original, promoted for played-gray.sh's dark-mode leg -
+# a second copy was the alternative). The activity recreates on the way;
+# re-wait for your screen afterwards. `cmd uimode night` piped through
+# grep|head dies silently under pipefail, so read the mode back from
+# dumpsys in full.
+e2e_set_night() { # yes|no (auto: fire and return)
+    local want="$1" want_n=1 i mode
+    adb_e shell cmd uimode night "$want" >/dev/null 2>&1 || true
+    [ "$want" = auto ] && return 0
+    if [ "$want" = yes ]; then want_n=2; fi
+    for i in $(seq 1 15); do
+        mode=$(adb_e shell dumpsys uimode 2>/dev/null | python3 -c '
+import re, sys
+m = re.search(r"mNightMode=(\d+)", sys.stdin.read())
+print(m.group(1) if m else "")' || true)
+        if [ "$mode" = "$want_n" ]; then sleep 2; return 0; fi
+        sleep 1
+    done
+    echo "e2e: uimode night never became $want (mNightMode=$mode)" >&2
+    return 1
+}
+
+# ---- media-session state (movie_player autoplay-next.sh originals, promoted
+# for played-gray.sh rather than a fourth copy) ----
+#
+# PlaybackState name of the app's ACTIVE media session (PLAYING, PAUSED,
+# ...), empty when it has none. Straight from dumpsys: no uiautomator dump,
+# so it is cheap to poll, works with the OSD hidden, a system cling up, or a
+# list screen in front of the player.
+e2e_session_state() {
+    adb_e shell dumpsys media_session 2>/dev/null | E2E_PKG="${E2E_PKG:?}" python3 -c '
+import os, re, sys
+for block in sys.stdin.read().split("package="):
+    if not block.startswith(os.environ["E2E_PKG"]): continue
+    if "active=true" not in block: continue
+    m = re.search(r"state=PlaybackState \{state=([A-Z]+)\(\d+\)", block)
+    if m: print(m.group(1))
+    break' | tr -d "\r"
+}
+
+e2e_session_wait() { # STATE [TIMEOUT_S]
+    local t="${2:-20}" i
+    for i in $(seq 1 "$t"); do
+        [ "$(e2e_session_state)" = "$1" ] && return 0
+        sleep 1
+    done
+    echo "e2e: session never became $1 (state: $(e2e_session_state))" >&2
+    return 1
+}
+
+# Pausing: do it through the app's own UI (played-gray.sh taps the mini
+# player's Pause). `cmd media_session dispatch pause` is IGNORED for a
+# Media3 session on the API 35 pool image - 15s of dispatches while
+# PLAYING, 2026-12-03 - which is why e2e_player_pause above falls through
+# to the notification and OSD taps.
