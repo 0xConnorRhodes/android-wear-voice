@@ -1255,6 +1255,11 @@ e2e_device_session_end() {
     if [ -n "$_E2E_DEV_VOL" ]; then
         adb_e shell cmd media_session volume --stream 3 --set "$_E2E_DEV_VOL" >/dev/null 2>&1 || true
     fi
+    # uiautomator freezes the rotation for every dump and unfreezes it when
+    # it finishes. A dump killed by its own idle watchdog can finish that
+    # unfreeze after this restore and lock the display again, so give any
+    # still-running dump a moment to die first.
+    sleep 2
     adb_e shell settings put system user_rotation "${_E2E_DEV_USERROT:-0}" >/dev/null 2>&1 || true
     adb_e shell settings put system accelerometer_rotation "${_E2E_DEV_AUTOROT:-1}" >/dev/null 2>&1 || true
     _E2E_DEV_PKG=""
