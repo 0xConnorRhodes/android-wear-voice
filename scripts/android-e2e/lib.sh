@@ -219,6 +219,35 @@ else:
 '
 }
 
+# Center of the first node with text/content-desc == TARGET whose bounds
+# contain the y Y, printed as "x y": for a control that repeats on every
+# row (a Play icon on each queue row) when another node with the same
+# label can be on screen elsewhere (the mini player's own Play button).
+# e2e_node_center would return whichever comes first in the dump.
+e2e_node_center_at_y() { # TARGET Y
+    e2e_dump | E2E_TARGET="$1" E2E_Y="$2" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_TARGET"]
+y = int(os.environ["E2E_Y"])
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if target not in (tm and tm.group(1), dm and dm.group(1)):
+        continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    if y1 <= y <= y2:
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+else:
+    sys.exit(f"node not found at y={y}: {target}")
+'
+}
+
 # Like e2e_node_bounds, but the node's text/content-desc only has to
 # CONTAIN TARGET (a long row title the caller knows a distinctive
 # substring of; e2e_node_bounds is an exact match despite its doc).
