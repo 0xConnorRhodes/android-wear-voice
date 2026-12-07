@@ -1164,3 +1164,78 @@ e2e_session_wait() { # STATE [TIMEOUT_S]
 # Media3 session on the API 35 pool image - 15s of dispatches while
 # PLAYING, 2026-12-03 - which is why e2e_player_pause above falls through
 # to the notification and OSD taps.
+
+# ---- real-device sessions (android-e2e --serial) ----
+#
+# The emulator path starts every run from a pristine pooled AVD; a phone
+# does not, so a scenario that can land on one owns the device state it
+# touches and restores it on exit. podcasts/89-transition-focus-stop.sh
+# was the first (its own inline copy), 11-queue-gesture-arbitration.sh the
+# second, so the save/restore lives here instead of being copied again.
+
+# True when the scenario is driving a real device rather than an emulator.
+e2e_on_real_device() {
+    case "${ANDROID_SERIAL:-}" in
+        emulator-*|"") return 1 ;;
+    esac
+    return 0
+}
+
+# Display density in dpi from `wm density`, read fresh on every call and
+# preferring the OVERRIDE line when one is active (a phone may carry a
+# user-set density; e2e_disp_size does the same for the size). Empty when
+# unknown.
+e2e_density() {
+    adb_e shell wm density 2>/dev/null | tr -d '\r' |
+        sed -nE 's/.*(Override|Physical) density: ([0-9]+).*/\2/p' | tail -1
+}
+
+# dp -> px on the current display (integer, rounded down).
+e2e_dp2px() { # DP
+    local dpi
+    dpi="$(e2e_density)"
+    [ -n "$dpi" ] || dpi=420
+    echo $(( $1 * dpi / 160 ))
+}
+
+_E2E_DEV_PKG=""
+_E2E_DEV_SYNC_KILL=""
+_E2E_DEV_VOL=""
+
+# Start a device session for PKG. Sync off for the run (the global
+# `podcasts_disable_sync` switch the podcasts scenarios set; the previous
+# value is saved). On a real device only: wake and unlock, mute media
+# volume (the fixture tones are loud; previous value saved) and lift
+# app-idle (an APK installed over adb and never tapped by a user sits in
+# the app-idle bucket and is firewalled off once it leaves the top; see
+# apps/android/podcasts/learnings/device-e2e-real-phone-gotchas.md).
+# Call it AFTER the scenario has installed its EXIT trap, and put
+# e2e_device_session_end in that trap: it sets no trap of its own.
+e2e_device_session_begin() { # PKG
+    _E2E_DEV_PKG="$1"
+    _E2E_DEV_SYNC_KILL="$(adb_e shell settings get global podcasts_disable_sync 2>/dev/null | tr -d '\r')"
+    adb_e shell settings put global podcasts_disable_sync 1 >/dev/null
+    e2e_on_real_device || return 0
+    _E2E_DEV_VOL="$(adb_e shell cmd media_session volume --stream 3 --get 2>/dev/null |
+        tr -d '\r' | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+' | head -1)"
+    adb_e shell input keyevent 224 >/dev/null 2>&1 || true   # WAKEUP
+    adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    adb_e shell cmd media_session volume --stream 3 --set 0 >/dev/null
+    adb_e shell am set-standby-bucket "$1" active >/dev/null 2>&1 || true
+    adb_e shell am set-inactive "$1" false >/dev/null 2>&1 || true
+    adb_e shell dumpsys deviceidle whitelist +"$1" >/dev/null 2>&1 || true
+}
+
+# Undo e2e_device_session_begin. A no-op when none was begun.
+e2e_device_session_end() {
+    [ -n "$_E2E_DEV_PKG" ] || return 0
+    adb_e shell dumpsys deviceidle whitelist -"$_E2E_DEV_PKG" >/dev/null 2>&1 || true
+    case "$_E2E_DEV_SYNC_KILL" in
+        null|"") adb_e shell settings delete global podcasts_disable_sync >/dev/null 2>&1 || true ;;
+        *) adb_e shell settings put global podcasts_disable_sync "$_E2E_DEV_SYNC_KILL" >/dev/null 2>&1 || true ;;
+    esac
+    if [ -n "$_E2E_DEV_VOL" ]; then
+        adb_e shell cmd media_session volume --stream 3 --set "$_E2E_DEV_VOL" >/dev/null 2>&1 || true
+    fi
+    _E2E_DEV_PKG=""
+}
