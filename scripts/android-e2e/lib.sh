@@ -1201,14 +1201,21 @@ e2e_dp2px() { # DP
 _E2E_DEV_PKG=""
 _E2E_DEV_SYNC_KILL=""
 _E2E_DEV_VOL=""
+_E2E_DEV_AUTOROT=""
+_E2E_DEV_USERROT=""
 
 # Start a device session for PKG. Sync off for the run (the global
 # `podcasts_disable_sync` switch the podcasts scenarios set; the previous
-# value is saved). On a real device only: wake and unlock, mute media
-# volume (the fixture tones are loud; previous value saved) and lift
-# app-idle (an APK installed over adb and never tapped by a user sits in
-# the app-idle bucket and is firewalled off once it leaves the top; see
+# value is saved). On a real device only: wake and unlock, lock the
+# display to portrait (scenarios are written against the portrait pool
+# AVD; the Pixel 8a lies on its side on mainframe with auto-rotate on,
+# and in landscape its first run timed out on the first dump assertion),
+# mute media volume (the fixture tones are loud; previous value saved)
+# and lift app-idle (an APK installed over adb and never tapped by a user
+# sits in the app-idle bucket and is firewalled off once it leaves the
+# top; see
 # apps/android/podcasts/learnings/device-e2e-real-phone-gotchas.md).
+# Rotation and volume are restored by e2e_device_session_end.
 # Call it AFTER the scenario has installed its EXIT trap, and put
 # e2e_device_session_end in that trap: it sets no trap of its own.
 e2e_device_session_begin() { # PKG
@@ -1220,6 +1227,17 @@ e2e_device_session_begin() { # PKG
         tr -d '\r' | grep -oE 'volume is [0-9]+' | grep -oE '[0-9]+' | head -1)"
     adb_e shell input keyevent 224 >/dev/null 2>&1 || true   # WAKEUP
     adb_e shell wm dismiss-keyguard >/dev/null 2>&1 || true
+    _E2E_DEV_AUTOROT="$(adb_e shell settings get system accelerometer_rotation | tr -d '\r')"
+    _E2E_DEV_USERROT="$(adb_e shell settings get system user_rotation | tr -d '\r')"
+    adb_e shell settings put system accelerometer_rotation 0 >/dev/null
+    adb_e shell settings put system user_rotation 0 >/dev/null
+    local i
+    for i in 1 2 3 4 5; do
+        if adb_e shell dumpsys window displays 2>/dev/null | grep -q 'mCurrentRotation=ROTATION_0'; then
+            break
+        fi
+        sleep 1
+    done
     adb_e shell cmd media_session volume --stream 3 --set 0 >/dev/null
     adb_e shell am set-standby-bucket "$1" active >/dev/null 2>&1 || true
     adb_e shell am set-inactive "$1" false >/dev/null 2>&1 || true
@@ -1237,5 +1255,7 @@ e2e_device_session_end() {
     if [ -n "$_E2E_DEV_VOL" ]; then
         adb_e shell cmd media_session volume --stream 3 --set "$_E2E_DEV_VOL" >/dev/null 2>&1 || true
     fi
+    adb_e shell settings put system user_rotation "${_E2E_DEV_USERROT:-0}" >/dev/null 2>&1 || true
+    adb_e shell settings put system accelerometer_rotation "${_E2E_DEV_AUTOROT:-1}" >/dev/null 2>&1 || true
     _E2E_DEV_PKG=""
 }
