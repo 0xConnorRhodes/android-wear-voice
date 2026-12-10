@@ -420,6 +420,23 @@ e2e_launch() { # component (pkg/.Activity) or bare package
     fi
 }
 
+# --- e2e test-send marker (assistant_proxy voice sends) ---------------
+# A voice clip uploaded while files/e2e_test_mode exists in the app's
+# data dir rides the wire marked e2e_test=true; /wear/voice routes
+# marked clips to the syslog side chat - never Connor's main chat -
+# and prefixes the delivered text with "E2E test:" (the marker file
+# convention lives in UploadWorker.kt). Call *_on AFTER force-stopping
+# the app and BEFORE the first launch; call *_off in your EXIT trap so
+# Connor's own recordings are never marked. The app also ignores a
+# marker older than 6h, so a scenario killed before cleanup cannot
+# mark anything.
+e2e_test_sends_on() { # PKG
+    adb_e shell "run-as $1 touch files/e2e_test_mode" >/dev/null 2>&1 || true
+}
+e2e_test_sends_off() { # PKG
+    adb_e shell "run-as $1 rm -f files/e2e_test_mode" >/dev/null 2>&1 || true
+}
+
 # Folded foldables: plain screencap grabs a stale display-0 buffer - capture
 # every display and keep the one matching `wm size` (podcasts'
 # 30-fold-queue-icon.sh / movie_player osd-fold-layout.sh pattern, promoted
