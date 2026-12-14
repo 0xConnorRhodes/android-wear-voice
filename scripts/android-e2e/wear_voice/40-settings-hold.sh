@@ -26,8 +26,12 @@ PKG="com.connor.wearvoice"
 
 adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-# Start from the exact v7 defaults: no saved haptic prefs.
+# Start from the exact v7 defaults: no saved haptic prefs, and an
+# empty pending dir so the discard assertion below only sees this
+# scenario's own clip (earlier scenarios' queued leftovers would
+# otherwise read as a discard failure).
 adb_e shell run-as "$PKG" rm -f shared_prefs/haptics.xml >/dev/null 2>&1 || true
+adb_e shell run-as "$PKG" find files/pending -type f -delete >/dev/null 2>&1 || true
 adb_e logcat -c >/dev/null 2>&1 || true
 
 e2e_launch "$PKG/.MainActivity"

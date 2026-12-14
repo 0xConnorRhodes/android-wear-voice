@@ -10,6 +10,11 @@
 # a subclass of MainActivity and recording starts in the same
 # startRecording() call; 20-assist-launch.sh proves that entry lands
 # in Recording, so the ready cue asserted here covers it.
+#
+# The stop tap enqueues the clip; with no server configured the
+# worker fails without retrying and the clip stays queued by design,
+# so this scenario clears the pending dir at the end to keep its
+# leftovers out of later scenarios' counts.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="com.connor.wearvoice"
@@ -47,5 +52,10 @@ if ! adb_e logcat -d 2>/dev/null | grep -q "WearVoiceHaptics: recordingStopped";
 fi
 echo "e2e: recordingStopped haptic logged"
 e2e_screenshot 02-after-stop
+
+# Clear this scenario's queued clip (and any older leftovers): with no
+# server configured nothing deletes it, and a later scenario's
+# pending-dir assertions must only see their own clips.
+adb_e shell run-as "$PKG" find files/pending -type f -delete >/dev/null 2>&1 || true
 
 echo "haptics OK: recording start -> ready cue, tap to stop -> stopped cue"
