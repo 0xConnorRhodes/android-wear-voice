@@ -11,18 +11,71 @@
 # front", polled fast right after the tap; uiautomator dumps are too
 # slow (1-2.5s each) to catch a sub-second exit. Background completion
 # is proven deterministically: the worker deletes the pending clip file
-# only after the server accepts the upload (2xx), and the AVD's mic
-# records silence whose transcript the server answers 200 - so a
-# vanished .ogg under files/pending after the app is gone means the
-# queue ran to the server with no UI. Recording is only ~4s: no status
-# screen exists anymore, so nothing needs a stretched in-flight window.
+# only after the configured server answers 2xx - so a vanished .ogg
+# under files/pending after the app is gone means the queue ran to the
+# server with no UI. The server here is a local HTTP stub on the host
+# (the emulator reaches it at 10.0.2.2) that this scenario starts and
+# points the app at through its Server settings (shared_prefs written
+# via run-as before launch); no external server is involved. Recording
+# is only ~4s: no status screen exists anymore, so nothing needs a
+# stretched in-flight window.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="com.connor.wearvoice"
+PORT="${E2E_UPLOAD_PORT:-8611}"
+SRV_XML="$(mktemp /tmp/e2e-wearvoice-server.XXXXXX.xml)"
+SERVER_PID=""
+
+cleanup() {
+    if [ -n "$SERVER_PID" ]; then
+        kill "$SERVER_PID" 2>/dev/null || true
+        wait "$SERVER_PID" 2>/dev/null || true
+    fi
+    rm -f "$SRV_XML"
+}
+trap cleanup EXIT
+
+# The upload stub: answers 200 to every POST, no parsing.
+python3 - "$PORT" <<'PY' >/dev/null 2>&1 &
+import http.server, socketserver, sys
+
+PORT = int(sys.argv[1])
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        if length:
+            self.rfile.read(length)
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+socketserver.TCPServer.allow_reuse_address = True
+with socketserver.TCPServer(("127.0.0.1", PORT), Handler) as srv:
+    srv.serve_forever()
+PY
+SERVER_PID=$!
+sleep 1
+kill -0 "$SERVER_PID" 2>/dev/null || { echo "e2e: FAIL - upload stub did not start on port $PORT" >&2; exit 1; }
+echo "e2e: upload stub on host port $PORT (device sees http://10.0.2.2:$PORT)"
 
 # Mic permission up front so the launch goes straight to Recording.
 adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+
+# Point the app's Server settings at the stub before first launch.
+adb_e shell run-as "$PKG" mkdir -p shared_prefs files/pending >/dev/null 2>&1 || true
+printf '<?xml version='"'"'1.0'"'"' encoding='"'"'utf-8'"'"' standalone='"'"'yes'"'"' ?><map><string name="base_url">http://10.0.2.2:%s</string><string name="token">e2e-token</string></map>' "$PORT" > "$SRV_XML"
+adb_e push "$SRV_XML" /data/local/tmp/e2e-server.xml >/dev/null
+adb_e shell run-as "$PKG" cp /data/local/tmp/e2e-server.xml shared_prefs/server.xml
+adb_e shell rm -f /data/local/tmp/e2e-server.xml
+adb_e shell run-as "$PKG" cat shared_prefs/server.xml | grep -q "10.0.2.2:$PORT" || {
+    echo "e2e: FAIL - server prefs not written" >&2
+    exit 1
+}
+echo "e2e: server prefs point at the host stub"
 
 e2e_launch "$PKG/.MainActivity"
 # Cold boots can park a "System UI isn't responding" dialog over the
@@ -66,7 +119,7 @@ e2e_screenshot 02-after-stop
 
 # With the activity gone, the queue must still deliver. The worker
 # deletes the clip only on server success, so an empty pending dir
-# proves the enqueued work ran to the server in the background.
+# proves the enqueued work ran to the stub in the background.
 cleared=0
 for i in $(seq 1 90); do
     remaining="$(adb_e shell run-as "$PKG" ls files/pending 2>/dev/null | grep -c 'ogg' || true)"
@@ -81,4 +134,7 @@ if [ "$cleared" -ne 1 ]; then
     exit 1
 fi
 
-echo "auto-return OK: tap -> app exited to launcher in ~$((app_gone_at * 2))00ms -> clip uploaded in background and cleared"
+# Leave the device on defaults for any later scenario.
+adb_e shell run-as "$PKG" rm -f shared_prefs/server.xml >/dev/null 2>&1 || true
+
+echo "auto-return OK: tap -> app exited to launcher in ~$((app_gone_at * 2))00ms -> clip uploaded to the local stub in background and cleared"

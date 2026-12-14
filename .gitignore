@@ -1,0 +1,25 @@
+# Build outputs
+build/
+app/build/
+.gradle/
+captures/
+
+# Machine-local + never tracked (audited by the push gate)
+local.properties
+version.properties
+learnings/
+signing/
+.env
+.env.*
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
