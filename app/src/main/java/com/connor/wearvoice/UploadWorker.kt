@@ -15,7 +15,9 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
- * Uploads one queued clip to POST /wear/voice on the configured server. The clip id goes up with the audio; the server dedupes on
+ * Uploads one queued clip to POST /wear/voice on the server
+ * configured in the app's Settings (ServerPrefs). The clip id goes
+ * up with the audio; the server dedupes on
  * it, so a retry after an ambiguous failure can never post the same
  * command twice.
  *
@@ -38,8 +40,15 @@ class UploadWorker(context: Context, params: WorkerParameters) :
         val file = ClipStore.fileFor(applicationContext, clipId)
         if (!file.isFile) return Result.success() // already uploaded and deleted
 
+        // Read the target fresh on every attempt, so saving a server in
+        // Settings applies to clips that are already queued. With no
+        // server configured there is nothing to post to: fail without
+        // retrying and keep the clip on disk until one is saved.
+        val (baseUrl, token) = ServerPrefs.load(applicationContext)
+            ?: return Result.failure()
+
         return try {
-            val code = postClip(file, clipId)
+            val code = postClip(baseUrl, token, file, clipId)
             when {
                 code in 200..299 -> {
                     file.delete()
@@ -54,15 +63,15 @@ class UploadWorker(context: Context, params: WorkerParameters) :
         }
     }
 
-    private fun postClip(file: File, clipId: String): Int {
+    private fun postClip(baseUrl: String, token: String, file: File, clipId: String): Int {
         val boundary = "wearvoice-${System.currentTimeMillis()}"
-        val url = URL("${BuildConfig.API_BASE_URL}/wear/voice")
+        val url = URL("$baseUrl/wear/voice")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 30_000
             readTimeout = 120_000
-            setRequestProperty("x-wear-token", BuildConfig.WEAR_VOICE_TOKEN)
+            setRequestProperty("x-wear-token", token)
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
         // Read the stamp fresh on every attempt: it is the value

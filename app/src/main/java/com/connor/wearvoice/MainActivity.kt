@@ -58,6 +58,7 @@ internal sealed interface UiState {
     data class Error(val message: String) : UiState
     data object SettingsHome : UiState
     data class CueEditor(val cue: CueKind) : UiState
+    data object ServerEditor : UiState
 }
 
 /**
@@ -234,8 +235,10 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // the recorder starts; this keeps a tap landing in that gap from
     // finishing the activity with nothing recorded.
     var recorderLive by remember { mutableStateOf(false) }
-    // Saved haptic patterns, mirrored here so the settings summaries
-    // refresh after an edit or a reset.
+    // Saved haptic patterns and the configured server base URL,
+    // mirrored here so the settings summaries refresh after an edit
+    // or a reset.
+    var serverBaseUrl by remember { mutableStateOf(ServerPrefs.savedBaseUrl(context)) }
     var startPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.START)) }
     var endPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.END)) }
     // Hold-to-confirm fill state (Recording screen only).
@@ -366,7 +369,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // Settings screens (v8). Reached only via enterSettings(), which
     // has already discarded the recording; Done finishes the activity,
     // so leaving Settings never starts a recording.
-    if (state is UiState.SettingsHome || state is UiState.CueEditor) {
+    if (state is UiState.SettingsHome || state is UiState.CueEditor || state is UiState.ServerEditor) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -386,9 +389,11 @@ private fun WearVoiceScreen(activity: MainActivity) {
         ) {
             when (val s = state) {
                 UiState.SettingsHome -> SettingsHomeScreen(
+                    serverBaseUrl = serverBaseUrl,
                     startPattern = startPattern,
                     endPattern = endPattern,
                     interactive = !settingsAwaitRelease,
+                    onOpenServer = { state = UiState.ServerEditor },
                     onOpenCue = { cue -> state = UiState.CueEditor(cue) },
                     onReset = {
                         HapticPrefs.reset(context)
@@ -404,6 +409,15 @@ private fun WearVoiceScreen(activity: MainActivity) {
                     onBack = {
                         startPattern = HapticPrefs.load(context, CueKind.START)
                         endPattern = HapticPrefs.load(context, CueKind.END)
+                        state = UiState.SettingsHome
+                    },
+                )
+                UiState.ServerEditor -> ServerEditorScreen(
+                    initialBaseUrl = ServerPrefs.savedBaseUrl(context),
+                    initialToken = null,
+                    interactive = !settingsAwaitRelease,
+                    onBack = {
+                        serverBaseUrl = ServerPrefs.savedBaseUrl(context)
                         state = UiState.SettingsHome
                     },
                 )
@@ -430,7 +444,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
             Color.DarkGray
         )
         is UiState.Error -> Triple("Problem", s.message, Color.DarkGray)
-        UiState.SettingsHome, is UiState.CueEditor ->
+        UiState.SettingsHome, is UiState.CueEditor, UiState.ServerEditor ->
             Triple("", "", Color.DarkGray) // Unreachable: handled above.
     }
 

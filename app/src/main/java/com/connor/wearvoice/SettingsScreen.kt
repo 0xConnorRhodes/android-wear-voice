@@ -24,6 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 /**
  * Haptics settings (v8). Entered only by completing the hold-to-confirm
@@ -42,9 +47,11 @@ private val SelectedBlue = Color(0xFF7AC7FF)
 
 @Composable
 internal fun SettingsHomeScreen(
+    serverBaseUrl: String?,
     startPattern: HapticPattern,
     endPattern: HapticPattern,
     interactive: Boolean,
+    onOpenServer: () -> Unit,
     onOpenCue: (CueKind) -> Unit,
     onReset: () -> Unit,
     onDone: () -> Unit,
@@ -63,6 +70,12 @@ internal fun SettingsHomeScreen(
             color = Color.White,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(bottom = 8.dp),
+        )
+        SettingsRow(
+            label = "Server",
+            summary = serverBaseUrl ?: "Not set",
+            interactive = interactive,
+            onClick = onOpenServer,
         )
         SettingsRow(
             label = CueKind.START.title,
@@ -89,6 +102,113 @@ internal fun SettingsHomeScreen(
             onClick = onDone,
         )
     }
+}
+
+@Composable
+internal fun ServerEditorScreen(
+    initialBaseUrl: String?,
+    initialToken: String?,
+    interactive: Boolean,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    var baseUrl by remember { mutableStateOf(initialBaseUrl.orEmpty()) }
+    var token by remember { mutableStateOf(initialToken.orEmpty()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SettingsBackground)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "Server",
+            style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        Text(
+            text = "Recordings upload to <server>/wear/voice.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SelectedBlue,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        ServerField(
+            value = baseUrl,
+            onValueChange = { baseUrl = it },
+            label = "Server URL",
+            masked = false,
+            interactive = interactive,
+        )
+        ServerField(
+            value = token,
+            onValueChange = { token = it },
+            label = "Token",
+            masked = true,
+            interactive = interactive,
+        )
+        val canSave = baseUrl.isNotBlank() && token.isNotBlank()
+        SettingsRow(
+            label = "Save",
+            summary = if (canSave) "" else "URL and token required",
+            interactive = interactive && canSave,
+            onClick = {
+                ServerPrefs.save(context, baseUrl, token)
+                onBack()
+            },
+        )
+        SettingsRow(
+            label = "Clear",
+            summary = "Stop uploading",
+            interactive = interactive,
+            onClick = {
+                ServerPrefs.clear(context)
+                baseUrl = ""
+                token = ""
+            },
+        )
+        SettingsRow(
+            label = "Back",
+            summary = "",
+            interactive = interactive,
+            onClick = onBack,
+        )
+    }
+}
+
+@Composable
+private fun ServerField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    masked: Boolean,
+    interactive: Boolean,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, color = SelectedBlue) },
+        enabled = interactive,
+        singleLine = true,
+        visualTransformation = if (masked) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (masked) KeyboardType.Password else KeyboardType.Uri),
+        colors = TextFieldDefaults.colors(
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            focusedContainerColor = Color(0xFF2C2C2E),
+            unfocusedContainerColor = Color(0xFF2C2C2E),
+            cursorColor = SelectedBlue,
+            focusedIndicatorColor = SelectedBlue,
+            unfocusedIndicatorColor = Color.DarkGray,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+    )
 }
 
 @Composable

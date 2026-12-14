@@ -2,6 +2,21 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* The upload server is configured in Settings
+<2026-12-14 Sun>
+
+The app no longer ships with a fixed upload destination. Hold the
+recording screen to open Settings, tap Server, and enter the server
+URL and token; recordings upload to <server>/wear/voice with that
+token. The values are stored app-privately and survive app updates.
+Until a server and token are saved, recording works and clips queue
+on the watch, but nothing is uploaded; saving a server applies to
+clips that are already queued at the next upload attempt, and Clear
+stops uploading without deleting queued clips.
+
+Previously the server address and token were fixed at build time, so
+every build spoke to exactly one preconfigured server.
+
 * Voice commands now arrive in the order you recorded them
 <2026-11-24 Tue>
 
