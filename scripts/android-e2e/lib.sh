@@ -1260,7 +1260,7 @@ _E2E_DEV_USERROT=""
 # and lift app-idle (an APK installed over adb and never tapped by a user
 # sits in the app-idle bucket and is firewalled off once it leaves the
 # top; see
-# apps/android/podcasts/learnings/device-e2e-real-phone-gotchas.md).
+# learnings/device-e2e-real-phone-gotchas.md).
 # Rotation and volume are restored by e2e_device_session_end.
 # Call it AFTER the scenario has installed its EXIT trap, and put
 # e2e_device_session_end in that trap: it sets no trap of its own.
