@@ -636,7 +636,8 @@ e2e_disable_app_sync() { # PKG
 # poll for it and tap it when it appears. No-ops when PROMPT_TEXT is
 # not on screen (the grant already exists and the app is not asking).
 # For apps whose library lives behind SAF (music_player v2+); the
-# step-by-step ancestor of this flow is audiobook_player/05-volume.sh.
+# step-by-step ancestor of this flow lives in the
+# android-audiobook-player repo (audiobook_player/05-volume.sh).
 e2e_grant_tree_via_picker() { # PROMPT_TEXT FOLDER_NAME
     local prompt="$1" folder="$2" i tapped=""
     e2e_text_on_screen "$prompt" || return 0
