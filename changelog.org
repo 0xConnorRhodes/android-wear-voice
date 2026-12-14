@@ -2,7 +2,7 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
-* Plain-HTTP servers work, and upload attempts are visible in the device log
+* Plain-HTTP servers work, and upload attempts are visible in the device log (v12)
 <2026-12-14 Sun>
 
 The upload target is user-configured, so the app now allows plain
