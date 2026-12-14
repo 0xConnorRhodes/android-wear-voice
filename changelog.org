@@ -2,7 +2,7 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
-* The upload server is configured in Settings
+* The upload server is configured in Settings (v11)
 <2026-12-14 Sun>
 
 The app no longer ships with a fixed upload destination. Hold the
