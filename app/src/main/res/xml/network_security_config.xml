@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The upload server is user-configured (Settings), so the destination
+  host is not known at build time and plain-HTTP LAN servers are a
+  legitimate setup. Cleartext is therefore permitted; use an https://
+  URL whenever your server offers TLS.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

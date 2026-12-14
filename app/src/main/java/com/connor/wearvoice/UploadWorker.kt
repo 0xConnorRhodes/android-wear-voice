@@ -1,6 +1,7 @@
 package com.connor.wearvoice
 
 import android.content.Context
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -45,20 +46,28 @@ class UploadWorker(context: Context, params: WorkerParameters) :
         // server configured there is nothing to post to: fail without
         // retrying and keep the clip on disk until one is saved.
         val (baseUrl, token) = ServerPrefs.load(applicationContext)
-            ?: return Result.failure()
+            ?: run {
+                Log.i(TAG, "no server configured; clip kept queued")
+                return Result.failure()
+            }
 
         return try {
             val code = postClip(baseUrl, token, file, clipId)
+            Log.i(TAG, "upload of $clipId to $baseUrl answered $code")
             when {
                 code in 200..299 -> {
                     file.delete()
                     ClipStore.recordedAtFile(applicationContext, clipId).delete()
                     Result.success()
                 }
-                code in 400..499 -> Result.failure()
+                code in 400..499 -> {
+                    Log.i(TAG, "server rejected $clipId ($code); clip kept for diagnosis")
+                    Result.failure()
+                }
                 else -> Result.retry()
             }
         } catch (e: Exception) {
+            Log.i(TAG, "upload of $clipId failed: $e")
             Result.retry()
         }
     }
