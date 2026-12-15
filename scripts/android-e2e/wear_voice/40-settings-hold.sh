@@ -106,10 +106,13 @@ if [ "$found" -ne 1 ]; then
     echo "e2e: FAIL - Preview never scrolled into reach" >&2
     exit 1
 fi
-# The swipe loop can overshoot past the preset list; one downward
-# swipe brings Long back into view.
-adb_e shell input swipe 192 120 192 300 400
-sleep 1
+# The swipe loop can overshoot past the preset list; swipe back down
+# until Long is in view again.
+for i in $(seq 1 4); do
+    if e2e_text_on_screen "Long"; then break; fi
+    adb_e shell input swipe 192 120 192 300 400
+    sleep 1
+done
 e2e_wait_text "Long" 15
 e2e_screenshot 04-start-cue-editor
 
