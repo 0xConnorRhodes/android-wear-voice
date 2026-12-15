@@ -142,6 +142,12 @@ for i in $(seq 1 5); do
 done
 e2e_tap_text "Back"
 e2e_wait_text "End cue" 15
+# The Server row pushed Done below the fold of the settings home.
+for i in $(seq 1 5); do
+    if e2e_text_on_screen "Done"; then break; fi
+    adb_e shell input swipe 192 300 192 80 400
+    sleep 1
+done
 e2e_tap_text "Done"
 
 app_gone=""
