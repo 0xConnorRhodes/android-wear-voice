@@ -134,6 +134,12 @@ fi
 e2e_screenshot 05-start-cue-long-selected
 echo "e2e: Long preset saved for Start cue and previewed"
 
+# Back sits below Preview; seek it the same way.
+for i in $(seq 1 5); do
+    if e2e_text_on_screen "Back"; then break; fi
+    adb_e shell input swipe 192 300 192 80 400
+    sleep 1
+done
 e2e_tap_text "Back"
 e2e_wait_text "End cue" 15
 e2e_tap_text "Done"
