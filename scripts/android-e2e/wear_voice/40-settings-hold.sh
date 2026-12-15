@@ -93,12 +93,20 @@ echo "e2e: long hold fired the triple cue, discarded the clip, opened Settings"
 # --- 3. Settings: edit Start cue, then Done exits. ---
 e2e_tap_text "Start cue"
 e2e_wait_text "Off" 15
-# Presets sit low on a round screen; scroll the editor once so Long and
-# the Preview button are in the dump's reach, then scroll back to the
-# preset list top before tapping Long.
-adb_e shell input swipe 192 300 192 120 400
-sleep 1
-e2e_wait_text "Preview" 15
+# Presets and Preview sit low on a round screen; swipe up until
+# Preview is reachable (a dump can carry off-screen nodes, so the
+# swipe loop is what guarantees the later taps land on real pixels).
+found=0
+for i in $(seq 1 5); do
+    if e2e_text_on_screen "Preview"; then found=1; break; fi
+    adb_e shell input swipe 192 300 192 80 400
+    sleep 1
+done
+if [ "$found" -ne 1 ]; then
+    echo "e2e: FAIL - Preview never scrolled into reach" >&2
+    exit 1
+fi
+e2e_wait_text "Long" 15
 e2e_screenshot 04-start-cue-editor
 
 e2e_tap_text "Long"
