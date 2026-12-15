@@ -120,8 +120,11 @@ e2e_screenshot 02-after-stop
 # With the activity gone, the queue must still deliver. The worker
 # deletes the clip only on server success, so an empty pending dir
 # proves the enqueued work ran to the stub in the background.
+# The queue drains in the background with no UI. On an emulator the
+# system may reap the empty app process and hand the work to
+# JobScheduler, which batches it, so allow a generous window.
 cleared=0
-for i in $(seq 1 90); do
+for i in $(seq 1 240); do
     remaining="$(adb_e shell run-as "$PKG" ls files/pending 2>/dev/null | grep -c 'ogg' || true)"
     if [ "$remaining" = "0" ]; then
         cleared=1
@@ -130,7 +133,7 @@ for i in $(seq 1 90); do
     sleep 1
 done
 if [ "$cleared" -ne 1 ]; then
-    echo "e2e: FAIL - pending clip still on the watch 90s after exit (ogg count=$remaining)" >&2
+    echo "e2e: FAIL - pending clip still on the watch 240s after exit (ogg count=$remaining)" >&2
     exit 1
 fi
 
