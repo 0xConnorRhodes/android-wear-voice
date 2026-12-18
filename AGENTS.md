@@ -11,20 +11,42 @@ identity, never changed).
 app/src/main/java/com/connor/wearvoice/
   MainActivity.kt         # recording flow, gestures, settings routing
                           # (AssistActivity subclasses it for the assist entry)
+  RaiseToTalkService.kt   # raise-to-talk foreground service: wrist
+                          # detector, mic while-in-use rules, pre-speech
+                          # buffer, voice gate, WAV recording, notifications
+  RaiseDetector.kt        # pure raise state machine (orientation, gates)
+  VoiceGate.kt            # pure energy VAD: listening window + silence stop
+  TuningPrefs.kt          # tunable thresholds, ADB-settable, no rebuild
+  RaisePrefs.kt           # the raise-to-talk on/off switch (default on)
+  Diagnostics.kt          # event log, counters, sensor-trace ring,
+                          # labeled windows (the tuning dataset), export
+  WavClipWriter.kt        # streaming PCM WAV writer (raise clips)
+  BootReceiver.kt         # restarts the raise service after reboot
+  DiagnosticsReceiver.kt  # exported ADB surface: export traces, set
+                          # tuning, mark missed (release builds too)
   AssistantServices.kt    # assistant-role plumbing: ACTION_ASSIST activity,
                           # VoiceInteractionService + session, recognizer stub
   VoiceComplicationService.kt  # the snowflake ICON complication entry point
-  ClipStore.kt            # the pending queue (files/pending/<id>.ogg plus
-                          # the .recorded_at stamp sidecar)
+  ClipStore.kt            # the pending queue (files/pending/<id>.ogg or
+                          # .wav for raise clips, plus the .recorded_at
+                          # stamp sidecar)
   UploadWorker.kt         # WorkManager upload: multipart body builder (pure,
                           # test-pinned), result policy, backoff
   ServerPrefs.kt          # the Settings-stored upload target (base URL +
                           # token, SharedPreferences)
   Haptics.kt              # cue playback, logged under WearVoiceHaptics
   HapticSettings.kt       # cue shapes as data, presets, persistence
-  SettingsScreen.kt       # settings UI (server editor, cue editor)
-app/src/test/             # Robolectric + JVM tests
+  SettingsScreen.kt       # settings UI (server editor with test
+                          # connection, cue editor, raise toggle, diagnostics)
+app/src/debug/            # debug-only manifest overlay: registers
+                          # DebugHooksReceiver (trace replay, audio
+                          # injection); release builds never see it
+app/src/test/             # Robolectric + JVM tests (incl. the detector,
+                          # voice gate, and captured-trace regression
+                          # fixtures under resources/)
 scripts/android-e2e/wear_voice/  # adb scenarios on a Wear OS emulator
+                                 # (50 exercises the raise path through
+                                 # the debug hooks)
 scripts/android-e2e/lib.sh       # shared scenario helpers
 scripts/bin/run-checks           # push-gate pointer (see below)
 ```
@@ -58,7 +80,17 @@ scripts/bin/run-checks           # push-gate pointer (see below)
   saved, without re-enqueueing.
 - The settings hold-to-confirm discards the recording it interrupts;
   Done in Settings finishes the activity without starting a
-  recording.
+  recording. The same semantics hold when the raise-to-talk UI is
+  attached to a service-owned recording: the service discards it,
+  never queues it.
+- Raise-to-talk never opens the microphone from a pure background
+  start: the mic foreground-service type is claimed at while-in-use
+  moments (any app activity launch) and kept while the service
+  lives. Debug hooks (trace replay, audio injection) are registered
+  in the debug manifest only and must never ship in the release.
+  Tuning and diagnostics cross ADB through the exported
+  DiagnosticsReceiver; it exposes detection controls and traces
+  only, never server config or clips.
 - version.properties stays untracked (release stamping owns it).
 
 ## Push gate
