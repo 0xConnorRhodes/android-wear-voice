@@ -1,6 +1,7 @@
 package com.connor.wearvoice
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
@@ -59,6 +60,7 @@ internal sealed interface UiState {
     data object SettingsHome : UiState
     data class CueEditor(val cue: CueKind) : UiState
     data object ServerEditor : UiState
+    data object Diagnostics : UiState
 }
 
 /**
@@ -86,6 +88,13 @@ internal fun initialUiState(permissionGranted: Boolean): UiState =
 // this exact recording flow by subclassing; see AssistantServices.kt.
 open class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** True while this activity's recorder is actually running. */
+        @Volatile
+        var recordingNow = false
+            private set
+    }
+
     private var recorder: MediaRecorder? = null
     private var currentClipId: String? = null
     private var currentFile: File? = null
@@ -94,7 +103,43 @@ open class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // The watch screen must not sleep mid-recording.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // A long-press start seconds after a raise that never armed
+        // tags that raise's trace window as a missed trigger. Runs
+        // before anything else touches the recorder so the marker
+        // cannot interfere with the recording this launch is about to
+        // start.
+        Diagnostics.maybeTagMissed(this, source = "activity_launch")
+        // While-in-use moment: start or upgrade the raise service's
+        // foreground type so the microphone becomes usable for the
+        // next raise (boot starts carry sensors-only authority).
+        RaiseToTalkService.ensureRunning(this, reason = "activity")
+        // Notifications carry the listening/recording indicator for
+        // the raise flow; ask once on the first post-v13 launch.
+        requestNotificationPermissionIfNeeded()
         setContent { WearVoiceScreen(activity = this) }
+    }
+
+    private val notificationLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        RaiseToTalkService.appActivityInForeground = true
+    }
+
+    override fun onPause() {
+        RaiseToTalkService.appActivityInForeground = false
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -111,6 +156,11 @@ open class MainActivity : ComponentActivity() {
 
     /** Starts the recorder; true when it is actually running. */
     fun startRecording(onError: (String) -> Unit): Boolean {
+        // A raise-originated recording still running when a manual
+        // entry lands is stopped like a tap (its clip already queued);
+        // this blocks until the mic is free so the new recorder owns
+        // it cleanly.
+        RaiseToTalkService.requestStopFromActivity(this)
         val clipId = ClipStore.newClipId()
         val file = ClipStore.fileFor(this, clipId)
         // The clip's record-time stamp: captured once, at the moment
@@ -144,6 +194,7 @@ open class MainActivity : ComponentActivity() {
         recorder = rec
         currentClipId = clipId
         currentFile = file
+        recordingNow = true
         ClipStore.stampRecordedAt(this, clipId, recordedAtMs)
         // Ready cue: the recorder is actually running, so dictation can
         // start without looking. This is the one place
@@ -163,6 +214,7 @@ open class MainActivity : ComponentActivity() {
     fun stopAndSend() {
         val rec = recorder ?: return
         recorder = null
+        recordingNow = false
         val clipId = currentClipId
         val file = currentFile
         currentClipId = null
@@ -190,6 +242,7 @@ open class MainActivity : ComponentActivity() {
     fun discardRecording() {
         val rec = recorder ?: return
         recorder = null
+        recordingNow = false
         val clipId = currentClipId
         val file = currentFile
         currentClipId = null
@@ -241,6 +294,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
     var serverBaseUrl by remember { mutableStateOf(ServerPrefs.savedBaseUrl(context)) }
     var startPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.START)) }
     var endPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.END)) }
+    var raiseEnabled by remember { mutableStateOf(RaisePrefs.enabled(context)) }
     // Hold-to-confirm fill state (Recording screen only).
     var pressOffset by remember { mutableStateOf(Offset.Zero) }
     var pressStartMs by remember { mutableStateOf(0L) }
@@ -369,7 +423,10 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // Settings screens (v8). Reached only via enterSettings(), which
     // has already discarded the recording; Done finishes the activity,
     // so leaving Settings never starts a recording.
-    if (state is UiState.SettingsHome || state is UiState.CueEditor || state is UiState.ServerEditor) {
+    if (
+        state is UiState.SettingsHome || state is UiState.CueEditor ||
+        state is UiState.ServerEditor || state is UiState.Diagnostics
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -392,9 +449,23 @@ private fun WearVoiceScreen(activity: MainActivity) {
                     serverBaseUrl = serverBaseUrl,
                     startPattern = startPattern,
                     endPattern = endPattern,
+                    raiseEnabled = raiseEnabled,
                     interactive = !settingsAwaitRelease,
+                    onToggleRaise = {
+                        raiseEnabled = !raiseEnabled
+                        RaisePrefs.setEnabled(context, raiseEnabled)
+                        if (raiseEnabled) {
+                            RaiseToTalkService.ensureRunning(context, reason = "settings")
+                        } else {
+                            context.startService(
+                                Intent(context, RaiseToTalkService::class.java)
+                                    .setAction(RaiseToTalkService.ACTION_STOP_SERVICE)
+                            )
+                        }
+                    },
                     onOpenServer = { state = UiState.ServerEditor },
                     onOpenCue = { cue -> state = UiState.CueEditor(cue) },
+                    onOpenDiagnostics = { state = UiState.Diagnostics },
                     onReset = {
                         HapticPrefs.reset(context)
                         startPattern = HapticPrefs.load(context, CueKind.START)
@@ -421,6 +492,10 @@ private fun WearVoiceScreen(activity: MainActivity) {
                         state = UiState.SettingsHome
                     },
                 )
+                UiState.Diagnostics -> DiagnosticsScreen(
+                    interactive = !settingsAwaitRelease,
+                    onBack = { state = UiState.SettingsHome },
+                )
                 else -> Unit
             }
         }
@@ -444,7 +519,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
             Color.DarkGray
         )
         is UiState.Error -> Triple("Problem", s.message, Color.DarkGray)
-        UiState.SettingsHome, is UiState.CueEditor, UiState.ServerEditor ->
+        UiState.SettingsHome, is UiState.CueEditor, UiState.ServerEditor, UiState.Diagnostics ->
             Triple("", "", Color.DarkGray) // Unreachable: handled above.
     }
 

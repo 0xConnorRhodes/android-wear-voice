@@ -7,6 +7,13 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Raise-to-talk foreground service: sensors + mic + boot restart +
+         the listening/recording indicator notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Standalone watch app: no phone companion. -->
     <uses-feature android:name="android.hardware.type.watch" />
@@ -34,6 +41,47 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          Raise-to-talk: the persistent foreground service. Sensors-only
+          authority after boot (specialUse type); the microphone type is
+          claimed at while-in-use moments (activity launches), because
+          Android 14 background-start rules refuse a mic-type claim
+          otherwise. See RaiseToTalkService for the full lifecycle
+          contract. NOT the assistant stack: the ACTION_ASSIST activity
+          and the VoiceInteractionService below stay exactly as they
+          were, so assist long-press behavior and any existing default
+          assistant selection are untouched.
+        -->
+        <service
+            android:name=".RaiseToTalkService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:foregroundServiceType="microphone|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="raise_to_talk_wrist_detector" />
+        </service>
+
+        <!-- Raise-to-talk service restart after reboot. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+          Release-safe ADB surface: exports diagnostics to public
+          Download, sets tuning values, marks a missed trigger. Exported
+          so the shell uid reaches it on non-debuggable builds; it
+          exposes detection controls and traces only, never server
+          config or clips.
+        -->
+        <receiver
+            android:name=".DiagnosticsReceiver"
+            android:exported="true" />
 
         <!--
           Default-assistant entry point. The Wear OS default-apps picker

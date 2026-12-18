@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-build-only additions, merged under app/src/main/AndroidManifest.xml.
+     The release build never sees these entries: the debug test hooks are
+     unregistered (and therefore unreachable) on release installs. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- ADB-driven test hooks: sensor-trace replay into the real
+             detector input path, synthetic speech/silence injection into
+             the real audio pipeline. See DebugHooksReceiver. -->
+        <receiver android:name=".DebugHooksReceiver" android:exported="true" />
+    </application>
+</manifest>

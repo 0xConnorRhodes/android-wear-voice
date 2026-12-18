@@ -97,11 +97,15 @@ class UploadWorker(context: Context, params: WorkerParameters) :
         const val TAG = "wear-voice-upload"
 
         /**
-         * The exact multipart body POSTed to /wear/voice: clip_id, the
-         * audio, and, when the clip has one, its record-time stamp.
-         * No source part: the server defaults source to "watch" for
-         * this app. Extracted as a pure function so tests can pin the
-         * wire format the server shares with the phone app.
+         * The exact multipart body POSTed to <base>/wear/voice:
+         * clip_id, the audio, and, when the clip has one, its
+         * record-time stamp. No source part: the server defaults
+         * source to "watch" for this app. The audio filename and
+         * content type derive from the clip's extension (ogg for the
+         * MediaRecorder path, wav for the raise-to-talk PCM path),
+         * so both container types ride the same queue and endpoint.
+         * Extracted as a pure function so tests can pin the wire
+         * format the server shares with the phone app.
          */
         internal fun buildMultipartBody(
             boundary: String,
@@ -111,6 +115,10 @@ class UploadWorker(context: Context, params: WorkerParameters) :
         ): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             fun line(s: String) = out.write("$s\r\n".toByteArray(Charsets.UTF_8))
+            val mime = when (audio.extension.lowercase()) {
+                "wav" -> "audio/wav"
+                else -> "audio/ogg"
+            }
             line("--$boundary")
             line("Content-Disposition: form-data; name=\"clip_id\"")
             line("")
@@ -122,8 +130,8 @@ class UploadWorker(context: Context, params: WorkerParameters) :
                 line(recordedAtMs.toString())
             }
             line("--$boundary")
-            line("Content-Disposition: form-data; name=\"file\"; filename=\"$clipId.ogg\"")
-            line("Content-Type: audio/ogg")
+            line("Content-Disposition: form-data; name=\"file\"; filename=\"$clipId.${audio.extension}\"")
+            line("Content-Type: $mime")
             line("")
             audio.inputStream().use { it.copyTo(out) }
             out.write("\r\n".toByteArray(Charsets.UTF_8))
