@@ -3,7 +3,6 @@
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
 * Plain-HTTP servers work, and upload attempts are visible in the device log (v12)
-<2026-12-14 Sun>
 
 The upload target is user-configured, so the app now allows plain
 HTTP server URLs (a home server on the LAN, an IP address without a
@@ -15,7 +14,6 @@ failed or rejected clip, so a clip that sits in the queue on the
 watch can be diagnosed with adb logcat instead of sitting silently.
 
 * The upload server is configured in Settings (v11)
-<2026-12-14 Sun>
 
 The app no longer ships with a fixed upload destination. Hold the
 recording screen to open Settings, tap Server, and enter the server
@@ -30,7 +28,6 @@ Previously the server address and token were fixed at build time, so
 every build spoke to exactly one preconfigured server.
 
 * Voice commands now arrive in the order you recorded them
-<2026-11-24 Tue>
 
 The watch now stamps every clip at the moment recording starts
 (device wall clock) and sends that stamp with the upload, on the
@@ -49,7 +46,6 @@ never indefinitely.
 No visible change in the app itself.
 
 * Start and stop cues both default to Double
-<2026-11-12 Thu>
 
 On a fresh install (or after Reset defaults in Settings), the
 recording-start vibration now defaults to the Double pattern (two
@@ -60,7 +56,6 @@ changed independently in Settings, and any pattern already saved
 is kept: the new default only applies where no pattern was saved.
 
 * Hold to open Settings, and tune the vibration cues
-<2026-11-12 Thu>
 
 Press and hold the recording screen and a lighter red disc grows
 from exactly where your finger is, covering the whole screen over
@@ -80,7 +75,6 @@ button. Reset defaults restores the version 7 cues exactly: one
 The triple vibration for entering Settings is fixed.
 
 * Vibration cues for recording start and tap to stop
-<2026-11-12 Thu>
 
 The watch now vibrates when recording starts, so you know it is
 ready to dictate without looking at the screen: one short 60 ms
@@ -94,7 +88,6 @@ flow, long press, dictate, tap to send, now works eyes-free. The
 10-minute auto-stop does not fire the tap cue.
 
 * Can be the watch's default digital assistant
-<2026-11-12 Thu>
 
 Wear Voice now registers as a candidate default digital assistant.
 Once it is selected on the watch under Settings, Apps, Choose default
@@ -109,7 +102,6 @@ extra screen or tap. Nothing changes until the app is selected as
 the assistant; the complication launch works exactly as before.
 
 * No more microphone-permission flash on launch
-<2026-11-12 Thu>
 
 Launching the app used to flash the gray "Mic permission" screen for
 about half a second before recording started, even with the
@@ -119,7 +111,6 @@ hand it goes straight to the recording screen, and the permission
 screen appears only when the permission is actually missing.
 
 * Complication is now a snowflake icon, with no text
-<2026-11-12 Thu>
 
 The watch-face complication no longer shows a text label beside a
 microphone. It is now an icon-only complication: an abstract snowflake
@@ -128,7 +119,6 @@ watch face tints like the old glyph. The tap behavior is unchanged;
 tapping the snowflake starts a recording exactly as before.
 
 * Tap to send now returns straight to the watch face
-<2026-11-12 Thu>
 
 Stopping a recording finalizes the clip, hands it to the background
 upload queue, and closes the app at once, so the watch face is back
@@ -139,7 +129,6 @@ queues silently, and a server-rejected clip no longer announces itself
 on the watch (it stays on disk for diagnosis).
 
 * Send status screen now reports the upload's real outcome
-<2026-11-12 Thu>
 
 After tapping to stop and send, the status screen watches the clip's
 own upload instead of guessing after a second and a half. It stays on
@@ -153,7 +142,6 @@ the old screen claiming Queued for a command that had in fact already
 been delivered.
 
 * First version: voice commands from the watch
-<2026-11-12 Thu>
 
 A standalone Wear OS app with one job. Add its complication to the
 watch face; tapping the complication starts recording immediately,
