@@ -2,6 +2,39 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
+* Raise the wrist to talk (v13)
+
+Raise-to-talk: lifting the wrist starts listening for a command, no
+long press. The watch holds a short pre-speech buffer, so the first
+words of a command are never clipped by the raise itself. If speech
+starts within the listening window (3 seconds by default, adjustable),
+the familiar start haptic plays and recording continues exactly as
+before; if not, the listening window closes silently and nothing is
+sent or vibrated. A confirmed recording stops on about 1.8 seconds of
+silence (adjustable), on a tap of the Recording notification, or at
+the usual 10 minute cap, then plays the end haptic and uploads through
+the same queue as every other clip. Raise-originated clips are
+recorded as WAV instead of OGG; both upload to the same server
+endpoint unchanged.
+
+The raise detector runs in a foreground service that survives reboot,
+with an always-on wrist orientation check at low sensor rate and
+gates that refuse obvious false arms: the screen already interactive
+(you are already looking at the watch), the watch off your wrist,
+and do-not-disturb or bedtime. Arming never takes the screen: a raise
+still works for checking the time or reading a notification. Raise
+to talk can be turned off in Settings, and everything around it (the
+complication tap, the long-press assist launch, hold-to-confirm
+Settings) works exactly as before.
+
+Settings gains a Diagnostics screen for tuning the trigger from real
+use: counters (arms, confirmed clips, silent discards, gate blocks,
+missed triggers), the current tuning values, an export of the
+labelled sensor traces to Download for pulling over ADB, and a
+"Mark missed trigger" button for a raise that failed to arm. Tuning
+values (raise threshold, listening window, speech sensitivity,
+silence stop) are adjustable over ADB without a new build.
+
 * Plain-HTTP servers work, and upload attempts are visible in the device log (v12)
 
 The upload target is user-configured, so the app now allows plain

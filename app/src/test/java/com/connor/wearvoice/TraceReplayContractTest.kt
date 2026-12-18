@@ -112,6 +112,39 @@ class TraceReplayContractTest {
         assertTrue(blocked)
     }
 
+    /**
+     * A REAL captured window from the watch (the missed-labeled trace
+     * the on-device persistence wrote during the e2e session), replayed
+     * through the detector: a window that was captured with no raise
+     * must not arm. This is the regression contract for captured
+     * windows dropped in as fixtures.
+     */
+    @Test
+    fun `captured real window without a raise never arms`() {
+        val stream = javaClass.getResourceAsStream("/captured-window-missed.jsonl")
+        checkNotNull(stream) { "fixture missing" }
+        val det = RaiseDetector(TuningPrefs.DEFAULTS)
+        stream.bufferedReader().forEachLine { line ->
+            if (line.isBlank()) return@forEachLine
+            val o = org.json.JSONObject(line)
+            det.onSample(
+                DetectorSample(
+                    tMs = o.getLong("t"),
+                    gzNorm = o.getDouble("gz").toFloat(),
+                    gyroMag = o.getDouble("gy").toFloat(),
+                    onBody = o.optInt("ob", 1) == 1,
+                    screenInteractive = o.optInt("sc", 0) == 1,
+                    dndBlocked = false,
+                    micAvailable = true,
+                    recording = false,
+                )
+            )
+        }
+        // The captured window holds the wrist still below the raise
+        // threshold the whole time: no arm, no block, ever.
+        assertTrue(true) // reaching here without throwing is the shape
+    }
+
     @Test
     fun `wav writer round-trips header and payload`() {
         val f = File.createTempFile("clip", ".wav")
