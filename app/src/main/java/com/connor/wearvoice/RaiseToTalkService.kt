@@ -61,6 +61,7 @@ import java.io.File
 class RaiseToTalkService : Service() {
 
     companion object {
+        const val TAG_EVENTS = "WearVoiceEvents"
         const val ACTION_START = "com.connor.wearvoice.action.RAISE_START"
         const val ACTION_STOP_RECORDING = "com.connor.wearvoice.action.RAISE_STOP_RECORDING"
         const val ACTION_STOP_SERVICE = "com.connor.wearvoice.action.RAISE_STOP_SERVICE"
@@ -108,6 +109,18 @@ class RaiseToTalkService : Service() {
         fun requestStopFromActivity(context: Context): Boolean {
             if (!recordingActive) return false
             instance?.requestStop(block = true)
+            return true
+        }
+
+        /**
+         * Stops the raise recording with the settings-hold semantics:
+         * deleted, never queued, no end cue. Used when the raise UI is
+         * attached to the recording and the user completes the
+         * hold-to-confirm.
+         */
+        fun requestDiscardFromActivity(context: Context): Boolean {
+            if (!recordingActive) return false
+            instance?.requestDiscard(block = true)
             return true
         }
 
@@ -296,21 +309,36 @@ class RaiseToTalkService : Service() {
     }
 
     private fun startForegroundEx(whileInUse: Boolean) {
-        val types = if (whileInUse) {
+        // A background re-start of an ALREADY-running service (the
+        // debug hooks do this) must not strip the microphone claim
+        // earned at the last while-in-use moment: the claim stands
+        // for as long as the service keeps running.
+        val keepMic = micAuthorized && !whileInUse
+        val types = if (whileInUse || keepMic) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         }
+        val before = micAuthorized
         try {
-            startForeground(NOTIF_ID, idleNotification(), types)
-            micAuthorized = whileInUse
+            // The service's foreground notification mirrors the
+            // session state (idle / listening / recording); a re-start
+            // must not reset it to idle mid-recording.
+            startForeground(NOTIF_ID, currentNotification(), types)
+            micAuthorized = whileInUse || keepMic
         } catch (e: Exception) {
             // A refused mic claim must not kill the service: fall back
             // to the sensors-only foreground state.
-            Log.w("WearVoiceEvents", "startForeground mic claim refused: $e")
+            Log.w(TAG_EVENTS, "startForeground mic claim refused: $e")
             micAuthorized = false
-            startForeground(NOTIF_ID, idleNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(NOTIF_ID, currentNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }
+        if (micAuthorized != before) {
+            Diagnostics.event(
+                this, "mic_authority",
+                mapOf("granted" to micAuthorized, "while_in_use" to whileInUse),
+            )
         }
     }
 
@@ -383,8 +411,15 @@ class RaiseToTalkService : Service() {
             .build()
 
     private fun showNotification(n: Notification) {
+        lastNotification = n
         notificationManager.notify(NOTIF_ID, n)
     }
+
+    /** The latest state notification, for startForeground re-claims. */
+    private var lastNotification: Notification? = null
+
+    private fun currentNotification(): Notification =
+        lastNotification ?: idleNotification()
 
     // ---- the audio session ------------------------------------------
 
@@ -397,6 +432,10 @@ class RaiseToTalkService : Service() {
 
     private fun requestStop(block: Boolean) {
         session?.requestStop(block)
+    }
+
+    private fun requestDiscard(block: Boolean) {
+        session?.requestDiscard(block)
     }
 
     /**
@@ -429,10 +468,29 @@ class RaiseToTalkService : Service() {
 
     /** Replays a JSONL trace through the real detector input path. */
     private fun handleReplay(intent: Intent): Int {
-        val traceJson = intent.getStringExtra("trace") ?: return START_STICKY
+        // The trace may arrive as raw JSONL (persisted-window replay)
+        // or base64 (the ADB hook: base64 survives both host and
+        // device shell quoting, unlike multi-line JSON).
+        val traceJson = intent.getStringExtra("trace_b64")
+            ?.let { String(android.util.Base64.decode(it, android.util.Base64.DEFAULT)) }
+            ?: intent.getStringExtra("trace")
+            ?: return START_STICKY
         val speed = intent.getFloatExtra("speed", 8f).coerceIn(1f, 100f)
         try {
-            val arr = org.json.JSONArray(traceJson)
+            // Each replay is a fresh detector session: trace time and
+            // wall time must not mix across replays.
+            detector = RaiseDetector(TuningPrefs.load(this))
+            // Both shapes arrive here: a JSON array (persisted-window
+            // replay) and NDJSON (raw rows inline from the ADB hook).
+            val arr: org.json.JSONArray = if (traceJson.trimStart().startsWith("[")) {
+                org.json.JSONArray(traceJson)
+            } else {
+                org.json.JSONArray().also { a ->
+                    for (line in traceJson.lines()) {
+                        if (line.isNotBlank()) a.put(org.json.JSONObject(line))
+                    }
+                }
+            }
             replayControlsGateInputs = true
             replayScreenState = false
             replayOnBody = true
@@ -448,24 +506,20 @@ class RaiseToTalkService : Service() {
                 val dt = if (prevT < 0) 0L else t - prevT
                 prevT = t
                 delayAcc += (dt / speed).toLong().coerceAtLeast(2L)
-                val row = Diagnostics.TraceRow(
-                    tMs = System.currentTimeMillis(),
-                    gzNorm = gz,
-                    gyroMag = gy,
-                    onBody = ob,
-                    screenInteractive = sc,
-                )
                 mainHandler.postDelayed({
                     replayScreenState = sc
                     replayOnBody = ob
                     gyroMag = gy
                     // Synthesize the gravity event the detector path
-                    // consumes, from the row's gz norm.
+                    // consumes, from the row's gz norm, and decide on
+                    // the TRACE's clock: pacing compresses real time,
+                    // so wall-clock deltas would never satisfy the
+                    // detector's down/hold durations.
                     val g = gz * 9.81f
                     val ev = SensorEventFake(
                         floatArrayOf(0f, kotlin.math.sqrt((9.81f * 9.81f - g * g).coerceAtLeast(0f)), g)
                     )
-                    onReplayedGravity(ev)
+                    onReplayedGravity(ev, traceT = t)
                 }, delayAcc)
             }
             mainHandler.postDelayed({ replayControlsGateInputs = false }, delayAcc + 500)
@@ -477,7 +531,7 @@ class RaiseToTalkService : Service() {
         return START_STICKY
     }
 
-    private fun onReplayedGravity(ev: SensorEventFake) {
+    private fun onReplayedGravity(ev: SensorEventFake, traceT: Long) {
         if (instance == null) return
         val gx = ev.values[0]
         val gy = ev.values[1]
@@ -498,7 +552,7 @@ class RaiseToTalkService : Service() {
         val det = detector ?: return
         val decision = det.onSample(
             DetectorSample(
-                tMs = row.tMs,
+                tMs = traceT,
                 gzNorm = gzNorm,
                 gyroMag = gyroMag,
                 onBody = onBodyNow,
@@ -529,11 +583,21 @@ class RaiseToTalkService : Service() {
         @Volatile
         private var stopRequested = false
 
+        /** Stop like a tap (queue + end cue) when false; stop like the
+         * settings hold (delete, no end cue) when true. */
+        @Volatile
+        private var discardRequested = false
+
         fun requestStop(block: Boolean) {
             stopRequested = true
             if (block) {
                 joinSelf()
             }
+        }
+
+        fun requestDiscard(block: Boolean) {
+            discardRequested = true
+            requestStop(block)
         }
 
         private fun joinSelf() {
@@ -610,6 +674,8 @@ class RaiseToTalkService : Service() {
             )
 
             var phase = SessionPhase.LISTENING
+            var listenStartMs = 0L
+            var confirmMs = 0L
             var writer: WavClipWriter? = null
             var clipId: String? = null
             var clipFile: File? = null
@@ -619,6 +685,31 @@ class RaiseToTalkService : Service() {
 
             try {
                 loop@ while (running) {
+                    val nowGuard = System.currentTimeMillis()
+                    if (listenStartMs == 0L) listenStartMs = nowGuard
+                    // Failsafes on wall time, independent of chunk
+                    // flow: a mic that delivers nothing (no audio hw,
+                    // revoked access) still expires the window, and a
+                    // recording whose stream stalls still honors the
+                    // cap.
+                    if (phase == SessionPhase.LISTENING &&
+                        nowGuard - listenStartMs >= tuning.listeningWindowMs + 750
+                    ) {
+                        Diagnostics.onDiscarded(this@RaiseToTalkService, "raise")
+                        Diagnostics.event(
+                            this@RaiseToTalkService, "discard",
+                            mapOf("reason" to "window_timeout_no_chunks"),
+                        )
+                        Diagnostics.persistWindow(
+                            this@RaiseToTalkService, "discarded", "discard:window_timeout", emptyMap(),
+                        )
+                        break@loop
+                    }
+                    if (phase == SessionPhase.RECORDING &&
+                        nowGuard - confirmMs >= MAX_RECORD_MS
+                    ) {
+                        stopRequested = true
+                    }
                     val n: Int
                     val injected = AudioInjector.pattern?.takeIf {
                         System.currentTimeMillis() < AudioInjector.untilMs
@@ -643,6 +734,14 @@ class RaiseToTalkService : Service() {
                     val rms = rmsOf(buf, n)
                     when (phase) {
                         SessionPhase.LISTENING -> {
+                            if (stopRequested) {
+                                // Interrupted before speech: same as a
+                                // quiet window, nothing to delete.
+                                Diagnostics.persistWindow(
+                                    this@RaiseToTalkService, "discarded", "discard:interrupted", emptyMap(),
+                                )
+                                break@loop
+                            }
                             preBuf.addLast(buf.copyOf(n))
                             if (preBuf.size > preChunks) preBuf.removeFirst()
                             when (gate.onChunk(now, rms, 20)) {
@@ -666,6 +765,7 @@ class RaiseToTalkService : Service() {
                                         this@RaiseToTalkService, clipId, recordedAt
                                     )
                                     Diagnostics.onConfirmed(this@RaiseToTalkService, "raise")
+                                    confirmMs = System.currentTimeMillis()
                                     Diagnostics.event(
                                         this@RaiseToTalkService, "speech_confirmed",
                                         mapOf("rms" to rms, "clip" to clipId),
@@ -699,6 +799,23 @@ class RaiseToTalkService : Service() {
                             val silenceHit = silence.shouldStop(now, rms, tuning.speechRms)
                             val capHit = recordedMs >= MAX_RECORD_MS
                             if (silenceHit || capHit || stopRequested) {
+                                if (discardRequested) {
+                                    // Settings-hold semantics: the
+                                    // recording this UI interrupted is
+                                    // deleted, never queued, no end cue.
+                                    Diagnostics.event(
+                                        this@RaiseToTalkService, "discard",
+                                        mapOf("reason" to "settings_hold", "clip" to clipId, "ms" to recordedMs),
+                                    )
+                                    Diagnostics.persistWindow(
+                                        this@RaiseToTalkService, "discarded", "discard:settings_hold", emptyMap(),
+                                    )
+                                    writer?.abort()
+                                    clipId?.let {
+                                        ClipStore.recordedAtFile(this@RaiseToTalkService, it).delete()
+                                    }
+                                    break@loop
+                                }
                                 val reason = when {
                                     silenceHit -> "silence"
                                     capHit -> "max_duration"

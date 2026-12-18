@@ -78,8 +78,11 @@ class DebugHooksReceiver : BroadcastReceiver() {
         }
     }
 
-    /** Trace from the extra, or from a persisted window file. */
+    /** Trace from the extra (base64 or raw), or from a persisted window file. */
     private fun resolveTrace(context: Context, intent: Intent): String? {
+        intent.getStringExtra("trace_b64")?.let {
+            return String(android.util.Base64.decode(it, android.util.Base64.DEFAULT))
+        }
         intent.getStringExtra("trace")?.let { return it }
         val window = intent.getStringExtra("window") ?: return null
         val file = Diagnostics.windowFiles(context).firstOrNull { it.name == window }

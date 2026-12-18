@@ -38,8 +38,10 @@ class UploadWorker(context: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result {
         val clipId = inputData.getString(KEY_CLIP_ID) ?: return Result.failure()
-        val file = ClipStore.fileFor(applicationContext, clipId)
-        if (!file.isFile) return Result.success() // already uploaded and deleted
+        // Clips arrive in either container: the MediaRecorder path
+        // writes OGG, the raise-to-talk path writes WAV. A missing
+        // file means the clip was already uploaded and deleted.
+        val file = ClipStore.findClip(applicationContext, clipId) ?: return Result.success()
 
         // Read the target fresh on every attempt, so saving a server in
         // Settings applies to clips that are already queued. With no

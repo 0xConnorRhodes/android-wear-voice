@@ -111,11 +111,12 @@ open class MainActivity : ComponentActivity() {
         Diagnostics.maybeTagMissed(this, source = "activity_launch")
         // While-in-use moment: start or upgrade the raise service's
         // foreground type so the microphone becomes usable for the
-        // next raise (boot starts carry sensors-only authority).
+        // next raise (boot starts carry sensors-only authority). The
+        // flag is set here, not only in onResume: the service start
+        // dispatched from this launch must already see it when its
+        // onStartCommand runs.
+        RaiseToTalkService.appActivityInForeground = true
         RaiseToTalkService.ensureRunning(this, reason = "activity")
-        // Notifications carry the listening/recording indicator for
-        // the raise flow; ask once on the first post-v13 launch.
-        requestNotificationPermissionIfNeeded()
         setContent { WearVoiceScreen(activity = this) }
     }
 
@@ -130,6 +131,16 @@ open class MainActivity : ComponentActivity() {
         ) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /**
+     * Opens Settings. The notification permission is requested here,
+     * on a deliberate surface: prompting at first launch would drop a
+     * system dialog over the very first recording screen, which is
+     * exactly the surface this app refuses to clutter.
+     */
+    fun enterSettingsHook() {
+        requestNotificationPermissionIfNeeded()
     }
 
     override fun onResume() {
@@ -288,6 +299,16 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // the recorder starts; this keeps a tap landing in that gap from
     // finishing the activity with nothing recorded.
     var recorderLive by remember { mutableStateOf(false) }
+    // Attach mode: this activity was launched by the raise flow after
+    // speech was confirmed, and the raise service owns the recorder.
+    // The UI reflects the raise recording instead of starting its own,
+    // so one utterance produces exactly one clip.
+    var raiseAttached by remember {
+        mutableStateOf(
+            activity.intent.getBooleanExtra("raise_recording", false) &&
+                RaiseToTalkService.recordingActive
+        )
+    }
     // Saved haptic patterns and the configured server base URL,
     // mirrored here so the settings summaries refresh after an edit
     // or a reset.
@@ -310,14 +331,31 @@ private fun WearVoiceScreen(activity: MainActivity) {
     fun enterSettings() {
         // Triple cue first, then discard, then show Settings.
         Haptics.settingsEntered(context)
-        activity.discardRecording()
+        if (raiseAttached) {
+            // The recording this UI interrupted belongs to the raise
+            // service: same v8 semantics, discard, never queue.
+            RaiseToTalkService.requestDiscardFromActivity(context)
+            raiseAttached = false
+        } else {
+            activity.discardRecording()
+        }
         recorderLive = false
         holdProgress = 0f
         settingsAwaitRelease = true
         state = UiState.SettingsHome
+        activity.enterSettingsHook()
     }
 
     fun finishRecording(fromTap: Boolean = false) {
+        if (raiseAttached) {
+            // Tap-to-stop for the attached raise recording: the
+            // service plays its own end cue and queues the clip.
+            if (fromTap) RaiseToTalkService.requestStopFromActivity(context)
+            raiseAttached = false
+            recorderLive = false
+            activity.finish()
+            return
+        }
         // Stopped cue (tap only): vibrate first, so the feedback says
         // the tap registered even if the clip then turns out too
         // short to send. The 10-minute cap reaches this through the
@@ -358,10 +396,25 @@ private fun WearVoiceScreen(activity: MainActivity) {
     LaunchedEffect(Unit) {
         if (started) return@LaunchedEffect
         started = true
-        if (permissionGranted) {
+        if (raiseAttached) {
+            recorderLive = true // gestures control the raise recording
+        } else if (permissionGranted) {
             beginRecording()
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Attach mode: when the service's recording ends on its own
+    // (silence stop, cap), exit to the watch face like the v8 flow.
+    LaunchedEffect(raiseAttached) {
+        if (!raiseAttached) return@LaunchedEffect
+        while (true) {
+            if (!RaiseToTalkService.recordingActive) {
+                activity.finish()
+                return@LaunchedEffect
+            }
+            delay(200)
         }
     }
 

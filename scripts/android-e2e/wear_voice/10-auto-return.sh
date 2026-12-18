@@ -63,6 +63,7 @@ echo "e2e: upload stub on host port $PORT (device sees http://10.0.2.2:$PORT)"
 
 # Mic permission up front so the launch goes straight to Recording.
 adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 
 # Point the app's Server settings at the stub before first launch.
@@ -129,6 +130,15 @@ for i in $(seq 1 240); do
     if [ "$remaining" = "0" ]; then
         cleared=1
         break
+    fi
+    # Emulator job batching parks the queued upload for minutes
+    # (WorkManager's SystemJobService registers as JobScheduler ids
+    # 0..2 for this app); force-run them as a test hook so the
+    # scenario stays deterministic.
+    if [ $((i % 10)) -eq 0 ]; then
+        for jid in 0 1 2; do
+            adb_e shell cmd jobscheduler run -f "$PKG" "$jid" >/dev/null 2>&1 || true
+        done
     fi
     sleep 1
 done

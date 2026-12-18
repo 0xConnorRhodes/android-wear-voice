@@ -25,6 +25,7 @@
 PKG="com.connor.wearvoice"
 
 adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 # Start from the exact v7 defaults: no saved haptic prefs, and an
 # empty pending dir so the discard assertion below only sees this
@@ -71,6 +72,14 @@ echo "e2e: short hold left the recording untouched"
 
 # --- 2. Long hold: triple cue, clip discarded, Settings opens. ---
 adb_e shell input swipe "$cx" "$cy" "$cx" "$cy" 3400
+# The v13 settings home carries Raise-to-talk and Diagnostics rows
+# above Server, so the cue rows sit below the fold; scroll them into
+# reach (same discipline as the Done seek below).
+for i in $(seq 1 5); do
+    if e2e_text_on_screen "Start cue"; then break; fi
+    adb_e shell input swipe 192 300 192 80 400
+    sleep 1
+done
 e2e_wait_text "Start cue" 20
 e2e_screenshot 03-settings-home
 
@@ -141,6 +150,12 @@ for i in $(seq 1 5); do
     sleep 1
 done
 e2e_tap_text "Back"
+# End cue is also below the fold now; seek it.
+for i in $(seq 1 5); do
+    if e2e_text_on_screen "End cue"; then break; fi
+    adb_e shell input swipe 192 300 192 80 400
+    sleep 1
+done
 e2e_wait_text "End cue" 15
 # The Server row pushed Done below the fold of the settings home.
 for i in $(seq 1 5); do

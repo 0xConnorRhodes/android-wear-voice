@@ -20,6 +20,7 @@
 PKG="com.connor.wearvoice"
 
 adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 adb_e logcat -c >/dev/null 2>&1 || true
 
