@@ -29,6 +29,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import java.net.HttpURLConnection
+import java.net.URL
+import android.os.Handler
+import android.os.Looper
+
+private val mainHandler = Handler(Looper.getMainLooper())
 
 /**
  * Haptics settings (v8). Entered only by completing the hold-to-confirm
@@ -261,6 +267,52 @@ internal fun ServerEditorScreen(
             interactive = interactive,
         )
         val canSave = baseUrl.isNotBlank() && token.isNotBlank()
+        // Connection test: a harmless authenticated GET to
+        // <base>/wear/voice with the entered token. Any HTTP answer at
+        // all proves the server is reachable and shows the raw code;
+        // network failures show the raw error. Nothing is saved by a
+        // test; no clip is sent.
+        var testResult by remember { mutableStateOf("") }
+        var testing by remember { mutableStateOf(false) }
+        SettingsRow(
+            label = if (testing) "Testing..." else "Test connection",
+            summary = if (canSave) "" else "URL and token required",
+            interactive = interactive && canSave && !testing,
+            onClick = {
+                testing = true
+                testResult = ""
+                val url = baseUrl.trim().trimEnd('/')
+                val tok = token.trim()
+                Thread {
+                    val result = try {
+                        val conn = (URL("$url/wear/voice").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 10_000
+                            readTimeout = 10_000
+                            setRequestProperty("x-wear-token", tok)
+                        }
+                        val code = conn.responseCode
+                        conn.disconnect()
+                        "HTTP $code from $url/wear/voice"
+                    } catch (e: Exception) {
+                        "Failed: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                    mainHandler.post {
+                        testResult = result
+                        testing = false
+                    }
+                }.start()
+            },
+        )
+        if (testResult.isNotEmpty()) {
+            Text(
+                text = testResult,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         SettingsRow(
             label = "Save",
             summary = if (canSave) "" else "URL and token required",
