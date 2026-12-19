@@ -1,6 +1,6 @@
 #+title: wear_voice android app changelog
 
-* Speech-shaped confirms, tuning without a restart, visible unlowered raises
+* Speech-shaped confirms, tuning without a restart, visible unlowered raises (v17)
 
 The voice gate now confirms only evidence shaped like speech, by two
 independent checks. Speech time counts only chunks inside an evidence
