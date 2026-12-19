@@ -2,6 +2,8 @@
 
 * Stuck detector phase fixed: finished takes and restarts always re-arm (v20)
 
+<2026-12-19 Sat>
+
 A real wear session hit a state where every raise stayed blocked as
 "recording" and no arm ever fired again, even though lowered events
 kept arriving. Only a force-stop recovered it. Four separate holes
