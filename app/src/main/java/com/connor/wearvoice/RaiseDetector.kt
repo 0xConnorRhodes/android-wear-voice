@@ -54,6 +54,11 @@ data class DetectorDecision(
      * with the arm already up). Never arms; the service logs it as
      * its own event so these are visible in the export. */
     val raiseWithoutDown: Boolean = false,
+    /** Whether a completed lowered period has been seen since the
+     * last arm or block. Exported on every decision so a stuck
+     * "lowered happened but nothing re-armed" state is readable
+     * straight from the event log. */
+    val sawDown: Boolean = false,
     /** Detector phase after this sample, for logs and tests. */
     val phase: Phase = Phase.UNKNOWN,
 ) {
@@ -63,8 +68,12 @@ data class DetectorDecision(
 class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
 
     private var phase: DetectorDecision.Phase = DetectorDecision.Phase.UNKNOWN
-    private var candidateSinceMs = 0L
-    private var downSinceMs = 0L
+
+    // Unset sentinels are -1, not 0: a trace clock may legitimately
+    // start at t=0, and a 0 sentinel re-anchors the hold window on
+    // every sample (the recorded sentinel-learning failure mode).
+    private var candidateSinceMs = -1L
+    private var downSinceMs = -1L
     private var lastArmOrBlockMs = 0L
 
     /** A completed lowered period was observed since the last arm/block. */
@@ -74,11 +83,19 @@ class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
 
     /** Feed one sample, get the decision. Pure: no clocks of its own. */
     fun onSample(s: DetectorSample): DetectorDecision {
+        val d = decide(s)
+        // Export the re-arm eligibility with every decision, not only
+        // where it was consumed, so the log can show a lowered period
+        // that failed to re-arm anything.
+        return d.copy(sawDown = sawDown)
+    }
+
+    private fun decide(s: DetectorSample): DetectorDecision {
         // Track the lowered state: gzNorm must stay under the lower
         // threshold for minDownMs before the detector treats the wrist
         // as down. Phase DOWN is the only re-arm source.
         if (s.gzNorm <= tuning.lowerThreshold) {
-            if (downSinceMs == 0L) downSinceMs = s.tMs
+            if (downSinceMs < 0L) downSinceMs = s.tMs
             val heldDown = s.tMs - downSinceMs >= tuning.minDownMs
             val wasRaised = phase == DetectorDecision.Phase.RAISED ||
                 phase == DetectorDecision.Phase.LISTENING
@@ -87,10 +104,10 @@ class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
                 sawDown = true
             }
             val lowered = wasRaised && phase == DetectorDecision.Phase.DOWN
-            candidateSinceMs = 0L
+            candidateSinceMs = -1L
             return DetectorDecision(lowered = lowered, phase = phase)
         } else {
-            downSinceMs = 0L
+            downSinceMs = -1L
         }
 
         // Below the raise threshold while not down: between the
@@ -99,7 +116,7 @@ class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
             if (phase == DetectorDecision.Phase.RAISING) {
                 phase = DetectorDecision.Phase.DOWN
             }
-            candidateSinceMs = 0L
+            candidateSinceMs = -1L
             return DetectorDecision(phase = phase)
         }
 
@@ -107,7 +124,7 @@ class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
         // raiseHoldMs before treating it as a completed raise. This is
         // what keeps walking jitter from arming: the wrist spends most
         // of a walk cycle out of the raised orientation.
-        if (candidateSinceMs == 0L) candidateSinceMs = s.tMs
+        if (candidateSinceMs < 0L) candidateSinceMs = s.tMs
         val held = s.tMs - candidateSinceMs >= tuning.raiseHoldMs
         if (!held) {
             phase = DetectorDecision.Phase.RAISING

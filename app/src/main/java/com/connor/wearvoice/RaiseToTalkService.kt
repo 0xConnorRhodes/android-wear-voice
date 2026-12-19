@@ -237,8 +237,34 @@ class RaiseToTalkService : Service() {
             filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
     }
 
+    /** Last decision phase, for the phase-transition event stream. */
+    private var lastDecisionPhase: DetectorDecision.Phase? = null
+
     private fun handleDecision(decision: DetectorDecision, row: Diagnostics.TraceRow) {
         val source = "raise"
+        // Phase transitions into the two states that decide
+        // eligibility (DOWN re-arms, RAISED consumes) are the states a
+        // stuck detector shows; RAISING flips per sample and would
+        // spam, so only these two log. The v19 export showed lowered
+        // events with no re-arm and no way to see why: these fields
+        // make the next export answer it directly.
+        if (decision.phase != lastDecisionPhase) {
+            val from = lastDecisionPhase
+            lastDecisionPhase = decision.phase
+            if (decision.phase == DetectorDecision.Phase.DOWN ||
+                decision.phase == DetectorDecision.Phase.RAISED
+            ) {
+                Diagnostics.event(
+                    this, "phase",
+                    mapOf(
+                        "to" to decision.phase.toString(),
+                        "from" to (from?.toString() ?: "null"),
+                        "gz" to row.gzNorm,
+                        "saw_down" to decision.sawDown,
+                    ),
+                )
+            }
+        }
         if (decision.arm) {
             Diagnostics.onArm(this, source)
             Diagnostics.event(
@@ -269,6 +295,9 @@ class RaiseToTalkService : Service() {
                     "on_body" to row.onBody,
                     "gz" to row.gzNorm,
                     "mic_authorized" to micAuthorized,
+                    "phase" to decision.phase.toString(),
+                    "saw_down" to decision.sawDown,
+                    "recording_flag" to (recordingActive || MainActivity.recordingNow),
                 ),
             )
             Diagnostics.persistWindow(this, "blocked", "blocked:${decision.gateReason}", emptyMap())
@@ -285,14 +314,27 @@ class RaiseToTalkService : Service() {
             Diagnostics.onRaiseWithoutDown(this)
             Diagnostics.event(
                 this, "raise_without_down",
-                mapOf("gz" to row.gzNorm, "gyro" to row.gyroMag),
+                mapOf(
+                    "gz" to row.gzNorm,
+                    "gyro" to row.gyroMag,
+                    "phase" to decision.phase.toString(),
+                    "saw_down" to decision.sawDown,
+                    "recording_flag" to (recordingActive || MainActivity.recordingNow),
+                ),
             )
             Diagnostics.persistWindow(
                 this, "raise_without_down", "raise_without_down",
                 mapOf("gz" to row.gzNorm),
             )
         } else if (decision.lowered) {
-            Diagnostics.event(this, "lowered", mapOf("gz" to row.gzNorm))
+            Diagnostics.event(
+                this, "lowered",
+                mapOf(
+                    "gz" to row.gzNorm,
+                    "phase" to decision.phase.toString(),
+                    "saw_down" to decision.sawDown,
+                ),
+            )
             // A take in flight ends on the short budget once the
             // wrist drops, so lowering the arm finishes the dictation.
             session?.onWristLowered()
@@ -387,6 +429,9 @@ class RaiseToTalkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startSensors() {
+        // A new detector starts from UNKNOWN; the phase-transition log
+        // must not compare against the old detector's last phase.
+        lastDecisionPhase = null
         detector = RaiseDetector(TuningPrefs.load(this))
         val gravity = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
         if (gravity == null) {
@@ -417,6 +462,7 @@ class RaiseToTalkService : Service() {
     private fun reloadDetector() {
         // Only the hot-reload path logs: a service start constructs
         // its detector without a reload event.
+        lastDecisionPhase = null
         detector = RaiseDetector(TuningPrefs.load(this))
         Diagnostics.event(this, "tuning_reloaded", emptyMap())
     }
@@ -521,6 +567,7 @@ class RaiseToTalkService : Service() {
         try {
             // Each replay is a fresh detector session: trace time and
             // wall time must not mix across replays.
+            lastDecisionPhase = null
             detector = RaiseDetector(TuningPrefs.load(this))
             // Both shapes arrive here: a JSON array (persisted-window
             // replay) and NDJSON (raw rows inline from the ADB hook).
@@ -677,9 +724,18 @@ class RaiseToTalkService : Service() {
             } finally {
                 running = false
                 recordingActive = false
+                val self = this
                 mainHandler.post {
-                    showNotification(idleNotification())
-                    session = null
+                    // A newer session may already own the field: an arm
+                    // can race this teardown once recordingActive is
+                    // false. Only the owner clears the pointer and
+                    // repaints idle; clearing a newer session's field
+                    // used to leave two takes running and let a stale
+                    // idle notification cover a live recording.
+                    if (session === self) {
+                        session = null
+                        showNotification(idleNotification())
+                    }
                 }
             }
         }
@@ -748,7 +804,74 @@ class RaiseToTalkService : Service() {
             var recordedAt = 0L
             var recordedMs = 0L
             var dictationLogged = false
+            var lastChunkAtMs = 0L
             val t0 = System.currentTimeMillis()
+
+            // How long a recording may sit without a single chunk
+            // after a stop was requested before the take is ended by
+            // wall time (a mic that wedged mid-take). Healthy chunks
+            // arrive every 20 ms; even a loaded system stays well
+            // under a second between reads.
+            val micStallMs = 1200L
+
+            // Take-end paths, extracted so every stop trigger (chunk
+            // silence, tap, settings hold, the 10 minute cap, a
+            // stalled mic stream) runs exactly one implementation. A
+            // finished take must always clear recordingActive, which
+            // the session finally owns; these only decide the clip's
+            // fate and the events.
+            fun discardTake() {
+                // Settings-hold semantics: the recording this UI
+                // interrupted is deleted, never queued, no end cue.
+                Diagnostics.event(
+                    this@RaiseToTalkService, "discard",
+                    mapOf("reason" to "settings_hold", "clip" to clipId, "ms" to recordedMs),
+                )
+                Diagnostics.persistWindow(
+                    this@RaiseToTalkService, "discarded", "discard:settings_hold", emptyMap(),
+                )
+                writer?.abort()
+                clipId?.let {
+                    ClipStore.recordedAtFile(this@RaiseToTalkService, it).delete()
+                }
+            }
+
+            fun endTake(reason: String) {
+                writer?.finalizeClip()
+                Diagnostics.event(
+                    this@RaiseToTalkService, "auto_stop",
+                    mapOf(
+                        "reason" to reason,
+                        "clip" to clipId,
+                        "ms" to recordedMs,
+                        "budget_ms" to silence.budgetMs(),
+                        "speech_ms" to silence.totalSpeechMs,
+                    ),
+                )
+                // Existing end cue.
+                Haptics.recordingStopped(this@RaiseToTalkService)
+                val id = clipId
+                val f = clipFile
+                if (id != null && f != null && f.isFile && f.length() > 44) {
+                    UploadWorker.enqueue(this@RaiseToTalkService, id)
+                    Diagnostics.event(
+                        this@RaiseToTalkService, "upload_queued",
+                        mapOf("clip" to id, "bytes" to f.length(), "stop" to reason),
+                    )
+                    Diagnostics.persistWindow(
+                        this@RaiseToTalkService, "triggered", "upload:$reason",
+                        mapOf(
+                            // The listening-window energy shape that
+                            // decided the confirm: flat series = noise
+                            // floor, varying = speech.
+                            "audio_rms" to org.json.JSONArray(gate.rmsSeries),
+                        ),
+                    )
+                } else {
+                    f?.delete()
+                    id?.let { ClipStore.recordedAtFile(this@RaiseToTalkService, it).delete() }
+                }
+            }
 
             try {
                 loop@ while (running) {
@@ -772,10 +895,29 @@ class RaiseToTalkService : Service() {
                         )
                         break@loop
                     }
-                    if (phase == SessionPhase.RECORDING &&
-                        nowGuard - confirmMs >= MAX_RECORD_MS
-                    ) {
-                        stopRequested = true
+                    if (phase == SessionPhase.RECORDING) {
+                        // Wall-time failsafes that hold even when the
+                        // mic delivers no chunks at all. The old cap
+                        // check only set a flag the chunk path
+                        // honored, so a stream that stalled after the
+                        // confirm never ended the take and kept the
+                        // recording gate up until force-stop.
+                        if (nowGuard - confirmMs >= MAX_RECORD_MS) {
+                            stopRequested = true
+                            if (discardRequested) discardTake() else endTake("max_duration")
+                            break@loop
+                        }
+                        if (stopRequested &&
+                            lastChunkAtMs > 0L &&
+                            nowGuard - lastChunkAtMs >= micStallMs
+                        ) {
+                            // A stop (tap, settings hold, notification
+                            // stop) whose audio stream died mid-take:
+                            // end the take exactly as a live chunk
+                            // would have.
+                            if (discardRequested) discardTake() else endTake("tap")
+                            break@loop
+                        }
                     }
                     val n: Int
                     val injected = AudioInjector.pattern?.takeIf {
@@ -876,6 +1018,7 @@ class RaiseToTalkService : Service() {
                         SessionPhase.RECORDING -> {
                             writer?.append(buf, n)
                             recordedMs += 20
+                            lastChunkAtMs = now
                             val signal = silence.onChunk(now, rms, tuning.speechRms, chunkMs = 20)
                             if (signal == SilenceStop.Signal.WARN) {
                                 // One short pulse ahead of an impending
@@ -898,63 +1041,11 @@ class RaiseToTalkService : Service() {
                                 )
                             }
                             val silenceHit = signal == SilenceStop.Signal.STOP
-                            val capHit = recordedMs >= MAX_RECORD_MS
-                            if (silenceHit || capHit || stopRequested) {
+                            if (silenceHit || stopRequested) {
                                 if (discardRequested) {
-                                    // Settings-hold semantics: the
-                                    // recording this UI interrupted is
-                                    // deleted, never queued, no end cue.
-                                    Diagnostics.event(
-                                        this@RaiseToTalkService, "discard",
-                                        mapOf("reason" to "settings_hold", "clip" to clipId, "ms" to recordedMs),
-                                    )
-                                    Diagnostics.persistWindow(
-                                        this@RaiseToTalkService, "discarded", "discard:settings_hold", emptyMap(),
-                                    )
-                                    writer?.abort()
-                                    clipId?.let {
-                                        ClipStore.recordedAtFile(this@RaiseToTalkService, it).delete()
-                                    }
-                                    break@loop
-                                }
-                                val reason = when {
-                                    silenceHit -> "silence"
-                                    capHit -> "max_duration"
-                                    else -> "tap"
-                                }
-                                writer?.finalizeClip()
-                                Diagnostics.event(
-                                    this@RaiseToTalkService, "auto_stop",
-                                    mapOf(
-                                        "reason" to reason,
-                                        "clip" to clipId,
-                                        "ms" to recordedMs,
-                                        "budget_ms" to silence.budgetMs(),
-                                        "speech_ms" to silence.totalSpeechMs,
-                                    ),
-                                )
-                                // Existing end cue.
-                                Haptics.recordingStopped(this@RaiseToTalkService)
-                                val id = clipId
-                                val f = clipFile
-                                if (id != null && f != null && f.isFile && f.length() > 44) {
-                                    UploadWorker.enqueue(this@RaiseToTalkService, id)
-                                    Diagnostics.event(
-                                        this@RaiseToTalkService, "upload_queued",
-                                        mapOf("clip" to id, "bytes" to f.length(), "stop" to reason),
-                                    )
-                                    Diagnostics.persistWindow(
-                                        this@RaiseToTalkService, "triggered", "upload:$reason",
-                                        mapOf(
-                                            // The listening-window energy shape that
-                                            // decided the confirm: flat series = noise
-                                            // floor, varying = speech.
-                                            "audio_rms" to org.json.JSONArray(gate.rmsSeries),
-                                        ),
-                                    )
+                                    discardTake()
                                 } else {
-                                    f?.delete()
-                                    id?.let { ClipStore.recordedAtFile(this@RaiseToTalkService, it).delete() }
+                                    endTake(if (silenceHit) "silence" else "tap")
                                 }
                                 break@loop
                             }

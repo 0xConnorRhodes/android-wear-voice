@@ -93,6 +93,12 @@ open class MainActivity : ComponentActivity() {
         @Volatile
         var recordingNow = false
             private set
+
+        /** Test-only: this flag is process-global state and a failed
+         * test must not leak it into the next test's sandbox. */
+        internal fun testingResetRecordingFlag() {
+            recordingNow = false
+        }
     }
 
     private var recorder: MediaRecorder? = null
@@ -117,6 +123,18 @@ open class MainActivity : ComponentActivity() {
         // onStartCommand runs.
         RaiseToTalkService.appActivityInForeground = true
         RaiseToTalkService.ensureRunning(this, reason = "activity")
+        // A raise-recording UI that arrives after its take already
+        // ended (background-activity launch latency) must never open
+        // a second, silent recording the user is not looking at: that
+        // orphan recorder is what kept the detector's recording gate
+        // up for whole wear sessions. Finish; the take the user spoke
+        // was recorded by the service, and the watch face comes back.
+        if (intent.getBooleanExtra("raise_recording", false) &&
+            !RaiseToTalkService.recordingActive
+        ) {
+            finish()
+            return
+        }
         setContent { WearVoiceScreen(activity = this) }
     }
 
@@ -162,10 +180,16 @@ open class MainActivity : ComponentActivity() {
             it.release()
         }
         recorder = null
-        // The raise detector gates on this flag. Leaving it set when
-        // the activity dies mid-recording blocks every later raise
-        // as "recording" until the process restarts.
+        // The system can destroy the activity mid-recording (task
+        // removed, launcher swipe-away). The recorder dies here, so
+        // the detector's recording input dies with it, and the clip
+        // half-written by this recorder is never enqueued: delete it
+        // with its stamp instead of leaving it in the pending dir.
         recordingNow = false
+        currentFile?.delete()
+        currentClipId?.let { ClipStore.recordedAtFile(this, it).delete() }
+        currentClipId = null
+        currentFile = null
         super.onDestroy()
     }
 
@@ -305,13 +329,15 @@ private fun WearVoiceScreen(activity: MainActivity) {
     var recorderLive by remember { mutableStateOf(false) }
     // Attach mode: this activity was launched by the raise flow after
     // speech was confirmed, and the raise service owns the recorder.
-    // The UI reflects the raise recording instead of starting its own,
-    // so one utterance produces exactly one clip.
+    // The extra decides this once and for the activity's whole life:
+    // an attach launch never starts its own recording, even if the
+    // service take ends while this screen is still composing (that
+    // race used to leave an invisible activity recorder running, with
+    // the detector blocked as recording until force-stop). The
+    // effects below finish the activity when the service take is
+    // gone, so the UI just reflects the service recording.
     var raiseAttached by remember {
-        mutableStateOf(
-            activity.intent.getBooleanExtra("raise_recording", false) &&
-                RaiseToTalkService.recordingActive
-        )
+        mutableStateOf(activity.intent.getBooleanExtra("raise_recording", false))
     }
     // Saved haptic patterns and the configured server base URL,
     // mirrored here so the settings summaries refresh after an edit
@@ -401,7 +427,14 @@ private fun WearVoiceScreen(activity: MainActivity) {
         if (started) return@LaunchedEffect
         started = true
         if (raiseAttached) {
-            recorderLive = true // gestures control the raise recording
+            if (!RaiseToTalkService.recordingActive) {
+                // The service take ended between onCreate and this
+                // first effect: nothing to attach to, nothing to
+                // start. Finish; the watch face comes back.
+                activity.finish()
+            } else {
+                recorderLive = true // gestures control the raise recording
+            }
         } else if (permissionGranted) {
             beginRecording()
         } else {

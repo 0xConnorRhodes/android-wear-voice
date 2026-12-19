@@ -45,8 +45,9 @@ app/src/test/             # Robolectric + JVM tests (incl. the detector,
                           # voice gate, and captured-trace regression
                           # fixtures under resources/)
 scripts/android-e2e/wear_voice/  # adb scenarios on a Wear OS emulator
-                                 # (50 exercises the raise path through
-                                 # the debug hooks)
+                                 # (50 exercises the raise path, 60 the
+                                 # restart-mid-take re-arm contract, both
+                                 # through the debug hooks)
 scripts/android-e2e/lib.sh       # shared scenario helpers
 scripts/bin/run-checks           # push-gate pointer (see below)
 ```

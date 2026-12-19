@@ -2,12 +2,22 @@
 <!-- Debug-build-only additions, merged under app/src/main/AndroidManifest.xml.
      The release build never sees these entries: the debug test hooks are
      unregistered (and therefore unreachable) on release installs. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application>
         <!-- ADB-driven test hooks: sensor-trace replay into the real
              detector input path, synthetic speech/silence injection into
              the real audio pipeline. See DebugHooksReceiver. -->
         <receiver android:name=".DebugHooksReceiver" android:exported="true" />
+        <!-- Scenario override: the raise service stays unexported in
+             release, but the stuck-phase scenario (60) drives the
+             stop-service and restart actions straight from adb, which
+             a non-exported component refuses. Debug installs only;
+             same-named components merge and this attribute wins. -->
+        <service
+            android:name=".RaiseToTalkService"
+            android:exported="true"
+            tools:replace="android:exported" />
     </application>
 </manifest>

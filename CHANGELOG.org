@@ -1,12 +1,44 @@
 #+title: wear_voice android app changelog
 
-* Recording flag clears when the activity dies (v20)
+* Stuck detector phase fixed: finished takes and restarts always re-arm (v20)
 
-The raise detector gates on a recording flag set by the recording
-activity. When that activity was destroyed mid-recording, the flag
-stayed set, and every later raise was blocked as if a recording
-were still running. The flag now clears on activity destroy and on
-the stop and discard paths even when no recorder exists.
+A real wear session hit a state where every raise stayed blocked as
+"recording" and no arm ever fired again, even though lowered events
+kept arriving. Only a force-stop recovered it. Four separate holes
+let recording state outlive the thing that owned it, and all four are
+closed at the state machine layer.
+
+The recording activity's flag is one of the detector's two recording
+gate inputs, and it could outlive the recorder: the system destroying
+the activity mid-recording (task removed, launcher swipe-away)
+released the recorder but left the flag set forever. The flag now
+clears on activity destroy, and the half-written clip is deleted with
+it. A related hole started that state in the first place: the raise
+recording screen, arriving after its take had already ended (launch
+latency), fell back to opening its own silent recorder the wearer was
+never looking at. An attach launch now finishes instead of ever
+opening its own recording.
+
+On the service side, the 10 minute cap was only checked when an audio
+chunk arrived, so a take whose stream stalled mid-recording never
+ended and held the recording gate up indefinitely. The cap and every
+other stop trigger (silence, tap, settings hold) now run on wall time
+through one shared end-of-take path, so a finished take always ends
+and always clears recording state. Session teardown also no longer
+clobbers a newer session that started while it finished.
+
+The detector contract is pinned by tests: a lowered period always
+re-arms eligibility after an auto stop, after a discard, and after a
+service restart, including a restart that lands while the arm is
+still up. The detector now also treats a trace clock starting at
+zero correctly for its hold windows.
+
+Diagnostics make the stuck state visible if it ever returns: blocked,
+raise_without_down, and lowered events carry the detector phase,
+the saw-down flag, and the recording flag; transitions into DOWN and
+RAISED log their own phase event. A new adb scenario (60) drives the
+whole captured sequence end to end: a service stop mid-take, a
+restart, a lowered period, and a raise that must arm again.
 
 * E2E-labeled uploads: the e2e_test_mode marker (phone parity) (v19)
 

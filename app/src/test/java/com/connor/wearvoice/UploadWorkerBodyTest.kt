@@ -109,6 +109,11 @@ class UploadWorkerBodyTest {
     fun e2eMarkerTtlBounds() {
         val marker = File.createTempFile("e2e_test_mode", null)
         val now = System.currentTimeMillis()
+        // The exactly-TTL boundary is only deterministic when the
+        // marker's mtime IS now: the filesystem stamps the file before
+        // this clock sample, so any tick between them pushed the
+        // boundary case over the limit on a slow run.
+        marker.setLastModified(now)
         assertTrue(UploadWorker.isE2eMarkerActive(marker, now))
         assertTrue(UploadWorker.isE2eMarkerActive(marker, now + UploadWorker.E2E_MARKER_TTL_MS))
         assertFalse(
