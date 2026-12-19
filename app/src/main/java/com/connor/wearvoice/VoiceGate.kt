@@ -21,6 +21,11 @@ class ListeningGate(
     private val windowMs: Long,
     private val speechRms: Float,
     private val minSpeechMs: Long = 250,
+    // Captured wear data 2026-12-19: false confirms cluster at a
+    // constant RMS of about 0.099 (mic gain noise or arm transient),
+    // while real speech confirms at 0.019 to 0.047. Chunks louder
+    // than this ceiling are not speech evidence for confirming.
+    private val maxSpeechRms: Float = 0.085f,
 ) {
     private var startedMs = 0L
     private var speechMs = 0L
@@ -35,7 +40,7 @@ class ListeningGate(
     fun onChunk(tMs: Long, rms: Float, chunkMs: Long): Verdict {
         if (startedMs == 0L) startedMs = tMs
         lastTMs = tMs
-        if (rms >= speechRms) speechMs += chunkMs
+        if (rms >= speechRms && rms <= maxSpeechRms) speechMs += chunkMs
         if (speechMs >= minSpeechMs) return Verdict.CONFIRMED
         if (tMs - startedMs >= windowMs) return Verdict.EXPIRED
         return Verdict.LISTENING

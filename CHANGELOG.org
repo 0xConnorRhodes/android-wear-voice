@@ -1,5 +1,14 @@
 #+title: wear_voice android app changelog
 
+* False-confirm ceiling in the voice gate (v16)
+
+The listening gate no longer counts chunks louder than RMS 0.085
+as speech evidence. Captured wear data showed false confirms at a
+constant RMS of about 0.099 while real speech confirmed at 0.019
+to 0.047, so the loud constant level is the noise signature, not
+speech. Raises with no real speech now expire silently instead of
+recording and uploading.
+
 * Raise arms with the screen on (v15)
 
 Raise-to-talk no longer refuses to arm while the screen is

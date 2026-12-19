@@ -33,6 +33,33 @@ class VoiceGateTest {
     }
 
     @Test
+    fun `constant loud noise at the false-confirm level never confirms`() {
+        val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
+        var t = 0L
+        var verdict = ListeningGate.Verdict.LISTENING
+        while (verdict == ListeningGate.Verdict.LISTENING && t <= 4000) {
+            verdict = gate.onChunk(t, rms = 0.099f, chunkMs = 20)
+            t += 20
+        }
+        assertEquals(ListeningGate.Verdict.EXPIRED, verdict)
+    }
+
+    @Test
+    fun `varying speech level confirms`() {
+        val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
+        var t = 0L
+        var verdict = ListeningGate.Verdict.LISTENING
+        val levels = listOf(0.02f, 0.035f, 0.047f, 0.025f, 0.04f)
+        var i = 0
+        while (verdict == ListeningGate.Verdict.LISTENING && t <= 3000) {
+            verdict = gate.onChunk(t, rms = levels[i % levels.size], chunkMs = 20)
+            i++
+            t += 20
+        }
+        assertEquals(ListeningGate.Verdict.CONFIRMED, verdict)
+    }
+
+    @Test
     fun `silence through the window expires`() {
         val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
         var t = 0L
