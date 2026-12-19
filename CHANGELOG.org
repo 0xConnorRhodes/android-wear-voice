@@ -1,6 +1,6 @@
 #+title: wear_voice android app changelog
 
-* A wrist twist replaces the raise trigger: one twist starts, a second stops and sends
+* A wrist twist replaces the raise trigger: one twist starts, a second stops and sends (v21)
 
 <2026-12-19 Sat>
 
