@@ -82,7 +82,7 @@ class RaiseDetectorTest {
             d.onSample(sample(t, 0.05f))
             t += 60
         }
-        // Raise: gz climbs above the threshold and holds.
+        // Raise: gz rises over the threshold and stays high.
         var armed = false
         var armCount = 0
         while (t < 6000) {

@@ -79,4 +79,46 @@ class UploadWorkerBodyTest {
         assertTrue("audio payload altered", payload.contentEquals(raw))
         audio.delete()
     }
+
+    @Test
+    fun e2eMarkerAddsTheField() {
+        // Marked body (marker file fresh): the server routes these to
+        // the syslog side chat with the "E2E test:" prefix.
+        val audio = File.createTempFile("clip", ".ogg").apply { writeBytes("AUDIO".toByteArray()) }
+        val body = String(
+            UploadWorker.buildMultipartBody("wearvoice-boundary", "clip-e2e", audio, null, true),
+            Charsets.UTF_8,
+        )
+        assertEquals(listOf("true"), partValues(body, "e2e_test"))
+        audio.delete()
+    }
+
+    @Test
+    fun unmarkedBodyKeepsHistoricWireFormat() {
+        // No marker: exactly the old parts, nothing added.
+        val audio = File.createTempFile("clip", ".ogg").apply { writeBytes("AUDIO".toByteArray()) }
+        val body = String(
+            UploadWorker.buildMultipartBody("wearvoice-boundary", "clip-plain", audio),
+            Charsets.UTF_8,
+        )
+        assertFalse("e2e_test" in body)
+        audio.delete()
+    }
+
+    @Test
+    fun e2eMarkerTtlBounds() {
+        val marker = File.createTempFile("e2e_test_mode", null)
+        val now = System.currentTimeMillis()
+        assertTrue(UploadWorker.isE2eMarkerActive(marker, now))
+        assertTrue(UploadWorker.isE2eMarkerActive(marker, now + UploadWorker.E2E_MARKER_TTL_MS))
+        assertFalse(
+            "marker past the TTL must be ignored",
+            UploadWorker.isE2eMarkerActive(marker, now + UploadWorker.E2E_MARKER_TTL_MS + 1),
+        )
+        // Clock skew (a marker stamped in the "future") is also out of
+        // bounds, same as the phone app.
+        assertFalse(UploadWorker.isE2eMarkerActive(marker, now - 1))
+        marker.delete()
+        assertFalse(UploadWorker.isE2eMarkerActive(marker, now))
+    }
 }

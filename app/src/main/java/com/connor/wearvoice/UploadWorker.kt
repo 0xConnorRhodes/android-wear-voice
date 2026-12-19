@@ -88,8 +88,16 @@ class UploadWorker(context: Context, params: WorkerParameters) :
         // Read the stamp fresh on every attempt: it is the value
         // written once at record time, so a retry sends it verbatim.
         val recordedAtMs = ClipStore.recordedAtMs(applicationContext, clipId)
+        // E2E marker (phone-parity): while
+        // files/e2e_test_mode exists and is fresh, uploads carry
+        // e2e_test=true so the server routes them to the syslog side
+        // chat instead of Connor's main chat.
+        val e2eTest = isE2eMarkerActive(
+            File(applicationContext.filesDir, E2E_MARKER_FILE),
+            System.currentTimeMillis(),
+        )
         conn.outputStream.use { out ->
-            out.write(buildMultipartBody(boundary, clipId, file, recordedAtMs))
+            out.write(buildMultipartBody(boundary, clipId, file, recordedAtMs, e2eTest))
         }
         return conn.responseCode
     }
@@ -97,6 +105,24 @@ class UploadWorker(context: Context, params: WorkerParameters) :
     companion object {
         const val KEY_CLIP_ID = "clip_id"
         const val TAG = "wear-voice-upload"
+
+        /** Marker file (in filesDir) that turns uploads into marked
+         * e2e test sends; created/removed only by e2e scenarios over
+         * ADB (run-as on the debug-signed install). */
+        const val E2E_MARKER_FILE = "e2e_test_mode"
+
+        /** A marker older than this is ignored, so a scenario killed
+         * before its cleanup can never mark a real recording (phone
+         * parity: same TTL the phone app uses). */
+        const val E2E_MARKER_TTL_MS = 6 * 60 * 60 * 1000L
+
+        /** True when the marker file exists and is fresh. Pure function
+         * over (file, now) so tests can pin it without Android. */
+        internal fun isE2eMarkerActive(marker: File, nowMs: Long): Boolean {
+            if (!marker.isFile) return false
+            val ageMs = nowMs - marker.lastModified()
+            return ageMs in 0..E2E_MARKER_TTL_MS
+        }
 
         /**
          * The exact multipart body POSTed to <base>/wear/voice:
@@ -106,6 +132,8 @@ class UploadWorker(context: Context, params: WorkerParameters) :
          * content type derive from the clip's extension (ogg for the
          * MediaRecorder path, wav for the raise-to-talk PCM path),
          * so both container types ride the same queue and endpoint.
+         * e2eTest adds the e2e_test marker field (phone parity); an
+         * unmarked body keeps the historic wire format byte-for-byte.
          * Extracted as a pure function so tests can pin the wire
          * format the server shares with the phone app.
          */
@@ -114,6 +142,7 @@ class UploadWorker(context: Context, params: WorkerParameters) :
             clipId: String,
             audio: File,
             recordedAtMs: Long? = null,
+            e2eTest: Boolean = false,
         ): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             fun line(s: String) = out.write("$s\r\n".toByteArray(Charsets.UTF_8))
@@ -130,6 +159,12 @@ class UploadWorker(context: Context, params: WorkerParameters) :
                 line("Content-Disposition: form-data; name=\"recorded_at_ms\"")
                 line("")
                 line(recordedAtMs.toString())
+            }
+            if (e2eTest) {
+                line("--$boundary")
+                line("Content-Disposition: form-data; name=\"e2e_test\"")
+                line("")
+                line("true")
             }
             line("--$boundary")
             line("Content-Disposition: form-data; name=\"file\"; filename=\"$clipId.${audio.extension}\"")

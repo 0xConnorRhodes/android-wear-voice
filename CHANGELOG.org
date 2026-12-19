@@ -1,5 +1,20 @@
 #+title: wear_voice android app changelog
 
+* E2E-labeled uploads: the e2e_test_mode marker (phone parity)
+
+<2026-12-19 Sat>
+
+While the file files/e2e_test_mode exists (fresh within the same six
+hour TTL the phone app uses), uploads carry the e2e_test=true field
+and the server routes them to the syslog side chat, prefixing the
+delivered text with "E2E test:", instead of ever reaching Connor's
+main chat. Unmarked bodies keep the historic wire format
+byte-for-byte. The marker is created and removed only by e2e
+scenarios over ADB (run-as on the debug-signed install); a marker
+older than the TTL or stamped in the future is ignored, so a scenario
+killed before its cleanup can never mark a real recording. Same
+mechanism, field name, and TTL as the phone app.
+
 * Long dictation takes with a wrist-aware silence stop (v18)
 
 A confirmed raise recording no longer ends at the first pause. Once a
