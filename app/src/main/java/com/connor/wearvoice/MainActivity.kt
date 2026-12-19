@@ -162,6 +162,10 @@ open class MainActivity : ComponentActivity() {
             it.release()
         }
         recorder = null
+        // The raise detector gates on this flag. Leaving it set when
+        // the activity dies mid-recording blocks every later raise
+        // as "recording" until the process restarts.
+        recordingNow = false
         super.onDestroy()
     }
 
@@ -223,7 +227,7 @@ open class MainActivity : ComponentActivity() {
      * activity right away and leave the upload to WorkManager.
      */
     fun stopAndSend() {
-        val rec = recorder ?: return
+        val rec = recorder ?: run { recordingNow = false; return }
         recorder = null
         recordingNow = false
         val clipId = currentClipId
@@ -251,7 +255,7 @@ open class MainActivity : ComponentActivity() {
      * recording sacrificed to the settings hold must never be sent.
      */
     fun discardRecording() {
-        val rec = recorder ?: return
+        val rec = recorder ?: run { recordingNow = false; return }
         recorder = null
         recordingNow = false
         val clipId = currentClipId

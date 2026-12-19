@@ -1,5 +1,13 @@
 #+title: wear_voice android app changelog
 
+* Recording flag clears when the activity dies (v20)
+
+The raise detector gates on a recording flag set by the recording
+activity. When that activity was destroyed mid-recording, the flag
+stayed set, and every later raise was blocked as if a recording
+were still running. The flag now clears on activity destroy and on
+the stop and discard paths even when no recorder exists.
+
 * E2E-labeled uploads: the e2e_test_mode marker (phone parity) (v19)
 
 <2026-12-19 Sat>
