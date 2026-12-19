@@ -42,6 +42,38 @@ class RaiseDetectorTest {
     }
 
     @Test
+    fun `raise without a lowered period reports itself instead of vanishing`() {
+        // The silent-miss fix: a raise that completes with no lowered
+        // period before it (service start or tuning reload with the
+        // arm up) must surface as raiseWithoutDown, never arm, and
+        // fire exactly once for that raise.
+        val d = RaiseDetector(tuning)
+        var t = 0L
+        var reported = 0
+        var armed = false
+        // Hold the raised orientation well past raiseHoldMs.
+        while (t < 2000) {
+            val dec = d.onSample(sample(t, 0.8f))
+            if (dec.arm) armed = true
+            if (dec.raiseWithoutDown) reported++
+            t += 60
+        }
+        assertFalse(armed)
+        assertEquals(1, reported)
+        // And after it does see a lowered period, a raise arms normally.
+        while (t < 4000) {
+            d.onSample(sample(t, 0.05f))
+            t += 60
+        }
+        var armedAfter = false
+        while (t < 6000) {
+            if (d.onSample(sample(t, 0.8f)).arm) armedAfter = true
+            t += 60
+        }
+        assertTrue(armedAfter)
+    }
+
+    @Test
     fun `raise after lowered period arms exactly once`() {
         val d = RaiseDetector(tuning)
         var t = 0L

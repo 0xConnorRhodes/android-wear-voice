@@ -1,5 +1,28 @@
 #+title: wear_voice android app changelog
 
+* Speech-shaped confirms, tuning without a restart, visible unlowered raises
+
+The voice gate now confirms only evidence shaped like speech, by two
+independent checks. Speech time counts only chunks inside an evidence
+band: loud enough to be speech, below the ceiling where mic noise,
+haptic buzz, and arm transients live (ceiling adjustable over ADB as
+speech_ceiling_rms). And the window's loudest moment must clear its
+measured quiet floor by a swing ratio (speech_swing_ratio), so a flat
+noise floor at any amplitude expires the window instead of confirming.
+Real speech confirms at 0.019 to 0.047 while the false clips confirmed
+at a constant 0.099, so amplitude alone cannot separate them; shape
+can. Every quiet discard now records the loud and floor levels it saw,
+so the next export shows why a window discarded.
+
+A raise that completes with no lowered period before it (the detector
+started with the arm already up, for example right after a tuning
+change) now logs as its own raise_without_down event with a labelled
+sensor window and its own counter, instead of returning silently.
+
+Tuning values set over ADB now apply to the running detector without a
+service restart. Each new recording session also picks up the current
+values as before.
+
 * False-confirm ceiling in the voice gate (v16)
 
 The listening gate no longer counts chunks louder than RMS 0.085

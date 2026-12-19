@@ -13,6 +13,75 @@ import org.junit.Test
 class VoiceGateTest {
 
     @Test
+    fun `leading digital-zero chunks do not make constant noise vary`() {
+        // Zeros from the mic HAL right after start are artifacts, not
+        // a quiet level: with them in the floor estimate, the flat
+        // noise after them would look like a swing and confirm.
+        val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
+        var t = 0L
+        var verdict = ListeningGate.Verdict.LISTENING
+        repeat(10) { verdict = gate.onChunk(t, rms = 0f, chunkMs = 20); t += 20 }
+        while (t <= 3000) {
+            verdict = gate.onChunk(t, rms = 0.099f, chunkMs = 20)
+            t += 20
+        }
+        assertEquals(ListeningGate.Verdict.EXPIRED, verdict)
+        // The zeros did not drag the floor estimate down to 0 (which
+        // would have made the flat noise look like a swing); the floor
+        // is the noise level itself.
+        assertEquals(0.099f, gate.observedFloorRms, 1e-9f)
+    }
+
+    @Test
+    fun `flat in-band noise never confirms even under the ceiling`() {
+        // The case only the swing check catches: a flat floor INSIDE
+        // the evidence band (fan, hum at 0.04). It accumulates speech
+        // time freely, but it never varies, so it must not confirm.
+        val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
+        var t = 0L
+        var verdict = ListeningGate.Verdict.LISTENING
+        while (t <= 3000) {
+            verdict = gate.onChunk(t, rms = 0.04f, chunkMs = 20)
+            t += 20
+        }
+        assertEquals(ListeningGate.Verdict.EXPIRED, verdict)
+    }
+
+    @Test
+    fun `buzz that stops mid-window does not hand its loud time to the quiet after it`() {
+        // The case only the ceiling catches: a loud transient above
+        // the evidence band, then quiet. The swing check sees a huge
+        // swing (buzz over room tone); the ceiling keeps the buzz
+        // chunks from counting as speech evidence at all.
+        val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
+        var t = 0L
+        var verdict = ListeningGate.Verdict.LISTENING
+        repeat(15) { verdict = gate.onChunk(t, rms = 0.099f, chunkMs = 20); t += 20 }
+        while (t <= 3000) {
+            verdict = gate.onChunk(t, rms = 0.003f, chunkMs = 20)
+            t += 20
+        }
+        assertEquals(ListeningGate.Verdict.EXPIRED, verdict)
+    }
+
+    @Test
+    fun `loud haptic-like buzz does not block a later real speech confirm`() {
+        // A flat loud floor at arm time (haptic or AGC transient) must
+        // not poison the gate: when speech arrives and varies, the
+        // swing is real and the gate confirms.
+        val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
+        var t = 0L
+        var verdict = ListeningGate.Verdict.LISTENING
+        repeat(15) { verdict = gate.onChunk(t, rms = 0.099f, chunkMs = 20); t += 20 }
+        val shape = listOf(0.04f, 0.02f, 0.05f, 0.03f)
+        while (verdict == ListeningGate.Verdict.LISTENING) {
+            verdict = gate.onChunk(t, rms = shape[((t / 20) % shape.size).toInt()], chunkMs = 20)
+            t += 20
+        }
+        assertEquals(ListeningGate.Verdict.CONFIRMED, verdict)
+    }
+
+    @Test
     fun `speech inside the window confirms`() {
         val gate = ListeningGate(windowMs = 3000, speechRms = 0.016f)
         var t = 0L
@@ -57,6 +126,9 @@ class VoiceGateTest {
             t += 20
         }
         assertEquals(ListeningGate.Verdict.CONFIRMED, verdict)
+        // Fast confirm preserved: 250 ms of in-band evidence arrives
+        // well inside the window, and the gate must not sit on it.
+        assertTrue("confirm at ${t}ms", t <= 600)
     }
 
     @Test
@@ -155,6 +227,8 @@ class VoiceGateTest {
         // are pinned here so a change breaks this test loudly).
         assertTrue(TuningPrefs.DEFAULTS.raiseThreshold in 0.30f..0.80f)
         assertTrue(TuningPrefs.DEFAULTS.speechRms in 0.005f..0.15f)
+        assertTrue(TuningPrefs.DEFAULTS.speechCeilingRms in 0.05f..0.30f)
+        assertTrue(TuningPrefs.DEFAULTS.speechSwingRatio in 1.2f..4.0f)
         assertTrue(TuningPrefs.DEFAULTS.listeningWindowMs in 1500L..6000L)
         assertTrue(TuningPrefs.DEFAULTS.silenceStopMs in 800L..4000L)
         assertTrue(TuningPrefs.DEFAULTS.prespeechBufferMs in 1000L..3000L)

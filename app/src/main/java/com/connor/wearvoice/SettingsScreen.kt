@@ -165,7 +165,8 @@ internal fun DiagnosticsScreen(
         Text(
             text = "Tuning: raise ${tuning.raiseThreshold}, " +
                 "window ${tuning.listeningWindowMs} ms, " +
-                "speech rms ${tuning.speechRms}, " +
+                "speech ${tuning.speechRms}-${tuning.speechCeilingRms}, " +
+                "swing x${tuning.speechSwingRatio}, " +
                 "silence ${tuning.silenceStopMs} ms",
             style = MaterialTheme.typography.bodySmall,
             color = SelectedBlue,

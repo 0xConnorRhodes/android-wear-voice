@@ -140,4 +140,48 @@ class DiagnosticsTest {
         assertEquals("0.8", clamped)
         assertEquals(0.8f, TuningPrefs.load(context).raiseThreshold, 1e-6f)
     }
+
+    @Test
+    fun `tuning set hot-reloads the detector without a service restart`() {
+        val svc = org.robolectric.Robolectric.buildService(RaiseToTalkService::class.java)
+            .create()
+            .startCommand(0, 0)
+        val events = File(context.filesDir, "diagnostics/events.jsonl")
+        events.delete()
+        val startsBefore = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+            .getInt("service_starts", 0)
+
+        TuningPrefs.set(context, "min_down_ms", "700")
+
+        val text = if (events.isFile) events.readText() else ""
+        assertTrue("tuning_reloaded event missing: $text", "\"event\":\"tuning_reloaded\"" in text)
+        val startsAfter = context.getSharedPreferences("diagnostics", Context.MODE_PRIVATE)
+            .getInt("service_starts", 0)
+        assertEquals("a restart is not a reload", startsBefore, startsAfter)
+        svc.destroy()
+    }
+
+    @Test
+    fun `raise without down is counted`() {
+        Diagnostics.onRaiseWithoutDown(context)
+        val rows = Diagnostics.counters(context).joinToString("\n")
+        assertTrue("Raises w/o lowered: 1" in rows)
+    }
+
+    @Test
+    fun `window meta carries a chunk rms series`() {
+        Diagnostics.traceClear()
+        Diagnostics.traceAppend(Diagnostics.TraceRow(1L, 0.3f, 0f, true, false))
+        val dir = File(context.filesDir, "diagnostics/windows")
+        dir.deleteRecursively()
+        dir.mkdirs()
+        // A JSONArray rides through the meta wrap intact: this is how
+        // the listening-window energy shape reaches the export.
+        val series = org.json.JSONArray(listOf(0.003, 0.077, 0.077, 0.077))
+        assertTrue(Diagnostics.persistWindow(context, "triggered", "upload:silence", mapOf("audio_rms" to series)))
+        val (header, _) = Diagnostics.parseWindow(dir.listFiles()!!.first())
+        val persisted = header.getJSONObject("meta").getJSONArray("audio_rms")
+        assertEquals(4, persisted.length())
+        assertTrue(kotlin.math.abs(persisted.getDouble(1) - 0.077) < 1e-9)
+    }
 }

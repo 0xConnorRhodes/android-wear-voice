@@ -15,10 +15,13 @@
 #      clip WAV enqueued and uploaded to the local stub (the pending
 #      dir empties with the app out of the foreground, same proof
 #      shape as 10-auto-return).
-#   5. Replay a raise while the screen gate says interactive -> the
-#      detector must BLOCK (not arm), and the next manual app launch
-#      must tag the window as a missed trigger.
-#   6. No speech in the window -> silent discard, no clip, no haptic.
+#   5. Replay a raise with the watch off-body -> the detector must
+#      BLOCK (not arm), and the next manual app launch must tag the
+#      window as a missed trigger.
+#   6. Replay a raise that completes with no lowered period before it
+#      (arm already up at detector start): it must surface as its own
+#      raise_without_down event, arm nothing, record nothing.
+#   7. No speech in the window -> silent discard, no clip, no haptic.
 #
 # Everything observable comes from three surfaces: logcat
 # (WearVoiceEvents / WearVoiceHaptics), the notification dumpsys, and
@@ -31,13 +34,14 @@ SRV_XML="$(mktemp /tmp/e2e-wearvoice-server.XXXXXX.xml)"
 SERVER_PID=""
 TRACE="$(mktemp /tmp/e2e-wearvoice-trace.XXXXXX.jsonl)"
 BLOCKED_TRACE="$(mktemp /tmp/e2e-wearvoice-trace-blocked.XXXXXX.jsonl)"
+RAISED_TRACE="$(mktemp /tmp/e2e-wearvoice-trace-raised.XXXXXX.jsonl)"
 
 cleanup() {
     if [ -n "$SERVER_PID" ]; then
         kill "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    rm -f "$SRV_XML" "$TRACE" "$BLOCKED_TRACE"
+    rm -f "$SRV_XML" "$TRACE" "$BLOCKED_TRACE" "$RAISED_TRACE"
 }
 trap cleanup EXIT
 
@@ -72,7 +76,7 @@ haptic_logs() { adb_e logcat -d -s WearVoiceHaptics:I 2>/dev/null | grep -oE 're
 gen_trace() { # FILE SC_FLAG
     python3 - "$1" "$2" <<'PY'
 import sys
-path, sc = sys.argv[1], sys.argv[2]
+path, ob = sys.argv[1], sys.argv[2]
 rows = []
 t = 0
 while t < 3000:
@@ -83,11 +87,22 @@ while t < 4500:
     rows.append((t, 0.78, 0.05)); t += 60
 with open(path, "w") as f:
     for tt, gz, gy in rows:
-        f.write(f'{{"t":{tt},"gz":{gz:.3f},"gy":{gy},"ob":1,"sc":{sc}}}\n')
+        f.write(f'{{"t":{tt},"gz":{gz:.3f},"gy":{gy},"ob":{ob},"sc":0}}\n')
 PY
 }
-gen_trace "$TRACE" 0
-gen_trace "$BLOCKED_TRACE" 1
+gen_trace "$TRACE" 1
+gen_trace "$BLOCKED_TRACE" 0
+
+# An already-raised trace for the raise-without-down case: the
+# detector starts with the arm up, so the raise completes with no
+# lowered period ever seen. Held for 2s to clear raiseHoldMs.
+python3 - "$RAISED_TRACE" <<'PY'
+import sys
+path = sys.argv[1]
+with open(path, "w") as f:
+    for t in range(0, 2000, 60):
+        f.write(f'{{"t":{t},"gz":0.780,"gy":0.05,"ob":1,"sc":0}}\n')
+PY
 
 # Upload stub (same shape as 10-auto-return): answers 200 to all.
 python3 - "$PORT" <<'PY' >/dev/null 2>&1 &
@@ -253,7 +268,7 @@ if [ "$cleared" -ne 1 ]; then
 fi
 echo "e2e: raise clip delivered and cleared"
 
-echo "e2e: [5] blocked raise (screen interactive) + missed tagging on the next manual launch"
+echo "e2e: [5] blocked raise (watch off body) + missed tagging on the next manual launch"
 adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
     -a com.connor.wearvoice.debug.REPLAY_TRACE \
     --es trace_b64 "$(base64 -w0 "$BLOCKED_TRACE")" --ef speed 8 >/dev/null
@@ -277,12 +292,30 @@ e2e_screenshot 04-missed-tagged-manual-recording
 e2e_tap_text "Recording"
 sleep 2
 
-echo "e2e: [6] silence-only window -> silent discard (no clip, no haptic)"
+echo "e2e: [6] raise with no lowered period -> raise_without_down, no arm, no clip"
+arms_before="$(event_count arm)"
+adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+    -a com.connor.wearvoice.debug.REPLAY_TRACE \
+    --es trace_b64 "$(base64 -w0 "$RAISED_TRACE")" --ef speed 8 >/dev/null
+wait_event "raise_without_down" 1 20
+arms_after="$(event_count arm)"
+if [ "$arms_after" != "$arms_before" ]; then
+    echo "e2e: FAIL - a raise without a lowered period armed ($arms_before -> $arms_after)" >&2
+    exit 1
+fi
+clips="$(adb_e shell run-as "$PKG" ls files/pending 2>/dev/null | grep -cE 'ogg|wav' || true)"
+if [ "$clips" != "0" ]; then
+    echo "e2e: FAIL - raise_without_down wrote a clip ($clips)" >&2
+    exit 1
+fi
+echo "e2e: raise_without_down logged, nothing armed, nothing recorded"
+
+echo "e2e: [7] silence-only window -> silent discard (no clip, no haptic)"
 haptics_before_count="$(haptic_logs 200 | wc -l)"
 adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
     -a com.connor.wearvoice.debug.REPLAY_TRACE \
     --es trace_b64 "$(base64 -w0 "$TRACE")" --ef speed 8 >/dev/null
-wait_event "discard" 2 30   # [2] window expiry + [6] second quiet window
+wait_event "discard" 2 30   # [2] window expiry + [7] second quiet window
 sleep 1
 clips="$(adb_e shell run-as "$PKG" ls files/pending 2>/dev/null | grep -cE 'ogg|wav' || true)"
 if [ "$clips" != "0" ]; then
@@ -296,4 +329,4 @@ esac
 
 counters="$(adb_e shell run-as "$PKG" cat shared_prefs/diagnostics.xml 2>/dev/null | grep -oE '<int name="[a-z_]+" value="[0-9]+"' || true)"
 echo "e2e: counters: $counters"
-echo "raise-to-talk OK: arm -> listen -> confirm -> record -> silence stop -> upload; blocked raise -> missed tag; silent window -> discard"
+echo "raise-to-talk OK: arm -> listen -> confirm -> record -> silence stop -> upload; off-body raise -> missed tag; raise without lowered -> raise_without_down; silent window -> discard"

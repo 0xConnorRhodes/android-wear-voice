@@ -30,6 +30,12 @@ object TuningPrefs {
         val listeningWindowMs: Long,
         /** RMS above which an audio chunk counts as speech. */
         val speechRms: Float,
+        /** RMS above which a chunk is no longer speech evidence:
+         * flat loud floors and arm transients are not speech. */
+        val speechCeilingRms: Float,
+        /** How far the loud level must clear the window's measured
+         * quiet floor (as a ratio) before speech confirms. */
+        val speechSwingRatio: Float,
         /** Trailing silence that stops a confirmed recording. */
         val silenceStopMs: Long,
         /** Pre-speech ring buffer kept in memory at arm time. */
@@ -44,6 +50,8 @@ object TuningPrefs {
     const val KEY_MIN_DOWN_MS = "min_down_ms"
     const val KEY_LISTENING_WINDOW_MS = "listening_window_ms"
     const val KEY_SPEECH_RMS = "speech_rms"
+    const val KEY_SPEECH_CEILING_RMS = "speech_ceiling_rms"
+    const val KEY_SPEECH_SWING_RATIO = "speech_swing_ratio"
     const val KEY_SILENCE_STOP_MS = "silence_stop_ms"
     const val KEY_PRESPEECH_BUFFER_MS = "prespeech_buffer_ms"
 
@@ -55,6 +63,8 @@ object TuningPrefs {
         minDownMs = 500L,
         listeningWindowMs = 3000L,
         speechRms = 0.016f,
+        speechCeilingRms = 0.085f,
+        speechSwingRatio = 1.8f,
         silenceStopMs = 1800L,
         prespeechBufferMs = 2000L,
     )
@@ -69,6 +79,8 @@ object TuningPrefs {
             minDownMs = p.getLong(KEY_MIN_DOWN_MS, d.minDownMs),
             listeningWindowMs = p.getLong(KEY_LISTENING_WINDOW_MS, d.listeningWindowMs),
             speechRms = p.getFloat(KEY_SPEECH_RMS, d.speechRms),
+            speechCeilingRms = p.getFloat(KEY_SPEECH_CEILING_RMS, d.speechCeilingRms),
+            speechSwingRatio = p.getFloat(KEY_SPEECH_SWING_RATIO, d.speechSwingRatio),
             silenceStopMs = p.getLong(KEY_SILENCE_STOP_MS, d.silenceStopMs),
             prespeechBufferMs = p.getLong(KEY_PRESPEECH_BUFFER_MS, d.prespeechBufferMs),
         )
@@ -108,6 +120,14 @@ object TuningPrefs {
                 val v = clampFloat(value, 0.005f, 0.15f)
                 p.putFloat(KEY_SPEECH_RMS, v); "$v"
             }
+            KEY_SPEECH_CEILING_RMS -> {
+                val v = clampFloat(value, 0.05f, 0.30f)
+                p.putFloat(KEY_SPEECH_CEILING_RMS, v); "$v"
+            }
+            KEY_SPEECH_SWING_RATIO -> {
+                val v = clampFloat(value, 1.2f, 4.0f)
+                p.putFloat(KEY_SPEECH_SWING_RATIO, v); "$v"
+            }
             KEY_SILENCE_STOP_MS -> {
                 val v = clampLong(value.toLong(), 800L, 4000L)
                 p.putLong(KEY_SILENCE_STOP_MS, v); "${v}ms"
@@ -119,6 +139,12 @@ object TuningPrefs {
             else -> return null
         }
         p.apply()
+        // Tuning used to apply only at the next service start, which
+        // made every ADB iteration need a force-stop. The running
+        // detector picks the new values up immediately instead. Each
+        // session reloads TuningPrefs at its own start, so the voice
+        // gate needs no extra plumbing.
+        RaiseToTalkService.reloadRunningDetector()
         return applied
     }
 

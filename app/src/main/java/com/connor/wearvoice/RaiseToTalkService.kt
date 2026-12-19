@@ -126,6 +126,19 @@ class RaiseToTalkService : Service() {
 
         @Volatile
         private var instance: RaiseToTalkService? = null
+
+        /**
+         * Rebuilds the running detector from the current TuningPrefs
+         * without a service restart. Called from TuningPrefs.set, so
+         * both the ADB tuning broadcast and any future write path
+         * apply live. State resets with the new detector: the first
+         * raise after a reload needs a lowered period again, same as
+         * after a service start, and that raise logs as
+         * raise_without_down instead of vanishing.
+         */
+        fun reloadRunningDetector() {
+            instance?.reloadDetector()
+        }
     }
 
     private lateinit var sensorManager: SensorManager
@@ -259,6 +272,20 @@ class RaiseToTalkService : Service() {
                 ),
             )
             Diagnostics.persistWindow(this, "blocked", "blocked:${decision.gateReason}", emptyMap())
+        } else if (decision.raiseWithoutDown) {
+            // A raise completed but this detector never saw the wrist
+            // lowered: service start or a tuning reload with the arm
+            // already up. Not an arm, not a block; its own event so
+            // the export shows it instead of a silent gap.
+            Diagnostics.onRaiseWithoutDown(this)
+            Diagnostics.event(
+                this, "raise_without_down",
+                mapOf("gz" to row.gzNorm, "gyro" to row.gyroMag),
+            )
+            Diagnostics.persistWindow(
+                this, "raise_without_down", "raise_without_down",
+                mapOf("gz" to row.gzNorm),
+            )
         } else if (decision.lowered) {
             Diagnostics.event(this, "lowered", mapOf("gz" to row.gzNorm))
         }
@@ -377,6 +404,13 @@ class RaiseToTalkService : Service() {
 
     private fun stopSensors() {
         sensorManager.unregisterListener(sensorListener)
+    }
+
+    private fun reloadDetector() {
+        // Only the hot-reload path logs: a service start constructs
+        // its detector without a reload event.
+        detector = RaiseDetector(TuningPrefs.load(this))
+        Diagnostics.event(this, "tuning_reloaded", emptyMap())
     }
 
     // ---- notifications ---------------------------------------------
@@ -656,7 +690,11 @@ class RaiseToTalkService : Service() {
             val buf = ShortArray(chunkSamples)
             val preBuf = ArrayDeque<ShortArray>()
             val preChunks = (tuning.prespeechBufferMs / 20).coerceAtLeast(1).toInt()
-            val gate = ListeningGate(tuning.listeningWindowMs, tuning.speechRms)
+            val gate = ListeningGate(
+                tuning.listeningWindowMs, tuning.speechRms,
+                maxSpeechRms = tuning.speechCeilingRms,
+                swingRatio = tuning.speechSwingRatio,
+            )
             val silence = SilenceStop(tuning.silenceStopMs)
 
             try {
@@ -768,7 +806,12 @@ class RaiseToTalkService : Service() {
                                     confirmMs = System.currentTimeMillis()
                                     Diagnostics.event(
                                         this@RaiseToTalkService, "speech_confirmed",
-                                        mapOf("rms" to rms, "clip" to clipId),
+                                        mapOf(
+                                            "rms" to rms,
+                                            "max_rms" to gate.observedMaxRms,
+                                            "floor_rms" to gate.observedFloorRms,
+                                            "clip" to clipId,
+                                        ),
                                     )
                                     // Existing start cue, exactly as on
                                     // the activity path.
@@ -782,11 +825,19 @@ class RaiseToTalkService : Service() {
                                     Diagnostics.onDiscarded(this@RaiseToTalkService, "raise")
                                     Diagnostics.event(
                                         this@RaiseToTalkService, "discard",
-                                        mapOf("max_rms" to rms, "reason" to "no_speech"),
+                                        mapOf(
+                                            "max_rms" to gate.observedMaxRms,
+                                            "floor_rms" to gate.observedFloorRms,
+                                            "reason" to "no_speech",
+                                        ),
                                     )
                                     Diagnostics.persistWindow(
                                         this@RaiseToTalkService, "discarded", "discard:no_speech",
-                                        mapOf("max_rms" to rms),
+                                        mapOf(
+                                            "max_rms" to gate.observedMaxRms,
+                                            "floor_rms" to gate.observedFloorRms,
+                                            "audio_rms" to org.json.JSONArray(gate.rmsSeries),
+                                        ),
                                     )
                                     break@loop
                                 }
@@ -837,7 +888,13 @@ class RaiseToTalkService : Service() {
                                         mapOf("clip" to id, "bytes" to f.length(), "stop" to reason),
                                     )
                                     Diagnostics.persistWindow(
-                                        this@RaiseToTalkService, "triggered", "upload:$reason", emptyMap(),
+                                        this@RaiseToTalkService, "triggered", "upload:$reason",
+                                        mapOf(
+                                            // The listening-window energy shape that
+                                            // decided the confirm: flat series = noise
+                                            // floor, varying = speech.
+                                            "audio_rms" to org.json.JSONArray(gate.rmsSeries),
+                                        ),
                                     )
                                 } else {
                                     f?.delete()

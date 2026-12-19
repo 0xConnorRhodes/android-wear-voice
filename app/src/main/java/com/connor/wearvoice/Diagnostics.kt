@@ -145,6 +145,10 @@ object Diagnostics {
         bump(context, "missed")
     }
 
+    fun onRaiseWithoutDown(context: Context) {
+        bump(context, "raise_without_down")
+    }
+
     fun onServiceStart(context: Context) {
         bump(context, "service_starts")
     }
@@ -165,6 +169,7 @@ object Diagnostics {
             row("Discards (no speech)", "discards"),
             row("Gate blocks", "blocks"),
             row("Missed triggers", "missed"),
+            row("Raises w/o lowered", "raise_without_down"),
             row("Service starts", "service_starts"),
         )
         for (reason in listOf("offbody", "screen_interactive", "dnd", "mic_unavailable", "recording")) {
@@ -214,7 +219,9 @@ object Diagnostics {
                 .put("event", event)
                 .put("t0", rows.first().tMs)
                 .put("t1", rows.last().tMs)
-                .put("meta", JSONObject(meta.mapValues { it.value ?: JSONObject.NULL }))
+                .put("meta", JSONObject().also { m ->
+                    for ((k, v) in meta) m.put(k, JSONObject.wrap(v))
+                })
             f.bufferedWriter().use { w ->
                 w.write(header.toString())
                 w.write("\n")

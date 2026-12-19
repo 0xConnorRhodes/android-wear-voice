@@ -49,6 +49,11 @@ data class DetectorDecision(
     val gateReason: String = "",
     /** True when the wrist returned to the lowered state. */
     val lowered: Boolean = false,
+    /** True when a raise completed but no lowered period preceded it
+     * in this detector's lifetime (service start or a tuning reload
+     * with the arm already up). Never arms; the service logs it as
+     * its own event so these are visible in the export. */
+    val raiseWithoutDown: Boolean = false,
     /** Detector phase after this sample, for logs and tests. */
     val phase: Phase = Phase.UNKNOWN,
 ) {
@@ -121,9 +126,11 @@ class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
         // A raise only exists if a lowered period came first. Service
         // start with the arm already up is not a raise event: stay
         // quiet (no arm, no block, so it cannot pollute the
-        // missed-trigger dataset).
+        // missed-trigger dataset) but say WHY: this used to return
+        // silently, and a silent raise candidate is invisible in the
+        // export.
         if (!sawDown) {
-            return DetectorDecision(phase = phase)
+            return DetectorDecision(raiseWithoutDown = true, phase = phase)
         }
         sawDown = false
 
