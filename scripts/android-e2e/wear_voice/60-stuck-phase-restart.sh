@@ -144,9 +144,14 @@ adb_e push "$SRV_XML" /data/local/tmp/e2e-server.xml >/dev/null
 adb_e shell run-as "$PKG" cp /data/local/tmp/e2e-server.xml shared_prefs/server.xml
 adb_e shell rm -f /data/local/tmp/e2e-server.xml
 adb_e logcat -c
+# Raise is selected explicitly: twist is the shipped default now, and
+# this scenario exercises the raise detector's re-arm contract.
 adb_e shell am broadcast -n "$PKG/.DiagnosticsReceiver" \
     -a com.connor.wearvoice.action.SET_TUNING \
     --es key listening_window_ms --es value 6000 >/dev/null
+adb_e shell am broadcast -n "$PKG/.DiagnosticsReceiver" \
+    -a com.connor.wearvoice.action.SET_TRIGGER \
+    --es mode raise >/dev/null
 adb_e logcat -c
 
 echo "e2e: [1] while-in-use launch upgrades the service to the mic type"

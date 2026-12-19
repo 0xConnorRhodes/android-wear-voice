@@ -88,9 +88,11 @@ class RaiseToTalkService : Service() {
         var micAuthorized = false
             private set
 
-        /** Starts (or while-in-use upgrades) the service if raise-to-talk is on. */
+        /** Starts (or while-in-use upgrades) the service if a trigger
+         * mode that needs it is on (twist or raise; OFF keeps it
+         * down). */
         fun ensureRunning(context: Context, reason: String) {
-            if (!RaisePrefs.enabled(context)) return
+            if (TriggerPrefs.mode(context) == TriggerPrefs.Mode.OFF) return
             if (context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
             ) return
@@ -128,16 +130,15 @@ class RaiseToTalkService : Service() {
         private var instance: RaiseToTalkService? = null
 
         /**
-         * Rebuilds the running detector from the current TuningPrefs
-         * without a service restart. Called from TuningPrefs.set, so
-         * both the ADB tuning broadcast and any future write path
-         * apply live. State resets with the new detector: the first
-         * raise after a reload needs a lowered period again, same as
-         * after a service start, and that raise logs as
-         * raise_without_down instead of vanishing.
+         * Rebuilds the running detectors from the current TuningPrefs
+         * and the current trigger mode without a service restart.
+         * Called from TuningPrefs.set, so both the ADB tuning broadcast
+         * and any future write path apply live. State resets with the
+         * new detector: raise needs a lowered period again, twist sits
+         * out its refractory window, same as after a service start.
          */
         fun reloadRunningDetector() {
-            instance?.reloadDetector()
+            instance?.reloadDetectors()
         }
     }
 
@@ -146,12 +147,23 @@ class RaiseToTalkService : Service() {
     private lateinit var notificationManager: NotificationManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var detector: RaiseDetector? = null
+    private var raiseDetector: RaiseDetector? = null
+    private var twistDetector: TwistDetector? = null
     private var session: AudioSession? = null
 
-    // Last-seen auxiliary sensor values for sample building.
+    // Last-seen auxiliary sensor values for sample building. The
+    // twist detector needs the gyro VECTOR (its axis is the whole
+    // signature), not just the magnitude the raise path logs.
     private var gyroMag = 0f
+    private var gyroX = 0f
+    private var gyroY = 0f
+    private var gyroZ = 0f
     private var offBody = false // false == on body (sensor fires 1 = on body)
+
+    // Twist abort logging is rate limited: walking produces a
+    // continuous stream of aborted candidates and one logcat line per
+    // stroke would bury the event log. The counter counts them all.
+    private var lastTwistAbortLogMs = 0L
 
     // Debug replay pacing state (debug builds only fire this action).
     private var replayControlsGateInputs = false
@@ -159,7 +171,12 @@ class RaiseToTalkService : Service() {
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             when (event.sensor.type) {
-                Sensor.TYPE_GYROSCOPE -> gyroMag = magnitude(event.values)
+                Sensor.TYPE_GYROSCOPE -> {
+                    gyroX = event.values.getOrElse(0) { 0f }
+                    gyroY = event.values.getOrElse(1) { 0f }
+                    gyroZ = event.values.getOrElse(2) { 0f }
+                    gyroMag = magnitude(event.values)
+                }
                 Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT -> {
                     if (event.values.isNotEmpty()) offBody = event.values[0] <= 0.5f
                 }
@@ -205,23 +222,65 @@ class RaiseToTalkService : Service() {
             gyroMag = gyroMag,
             onBody = onBodyNow,
             screenInteractive = screen,
+            wx = gyroX,
+            wy = gyroY,
+            wz = gyroZ,
         )
         Diagnostics.traceAppend(row)
+        feedDetectors(row, detTMs = row.tMs, gravX = gx, gravY = gy, gravZ = gz)
+    }
 
-        val det = detector ?: return
-        val decision = det.onSample(
-            DetectorSample(
-                tMs = row.tMs,
-                gzNorm = gzNorm,
-                gyroMag = gyroMag,
-                onBody = onBodyNow,
-                screenInteractive = screen,
-                dndBlocked = dndActive(),
-                micAvailable = micAuthorized,
-                recording = recordingActive || MainActivity.recordingNow,
+    /**
+     * The one detector input path: real SensorManager events and the
+     * debug trace replay both land here, so a replayed captured trace
+     * exercises exactly what live data exercises. The active trigger
+     * mode's detector gets the sample; the other mode's detector does
+     * not exist.
+     */
+    private fun feedDetectors(
+        row: Diagnostics.TraceRow,
+        detTMs: Long,
+        gravX: Float,
+        gravY: Float,
+        gravZ: Float,
+    ) {
+        val recording = recordingActive || MainActivity.recordingNow
+        raiseDetector?.let { det ->
+            handleDecision(
+                det.onSample(
+                    DetectorSample(
+                        tMs = detTMs,
+                        gzNorm = row.gzNorm,
+                        gyroMag = row.gyroMag,
+                        onBody = row.onBody,
+                        screenInteractive = row.screenInteractive,
+                        dndBlocked = dndActive(),
+                        micAvailable = micAuthorized,
+                        recording = recording,
+                    )
+                ),
+                row,
             )
-        )
-        handleDecision(decision, row)
+        }
+        twistDetector?.let { det ->
+            handleTwistDecision(
+                det.onSample(
+                    TwistSample(
+                        tMs = detTMs,
+                        wx = row.wx,
+                        wy = row.wy,
+                        wz = row.wz,
+                        gravX = gravX,
+                        gravY = gravY,
+                        gravZ = gravZ,
+                        onBody = row.onBody,
+                        micAvailable = micAuthorized,
+                        recording = recording,
+                    )
+                ),
+                row,
+            )
+        }
     }
 
     // Gate inputs supplied by the trace replay (debug only).
@@ -282,7 +341,7 @@ class RaiseToTalkService : Service() {
                 this, "triggered", "arm",
                 mapOf("gz" to row.gzNorm, "gyro" to row.gyroMag, "screen_interactive" to row.screenInteractive),
             )
-            startSession()
+            startSession(twist = false)
         } else if (decision.blocked) {
             Diagnostics.onBlocked(this, decision.gateReason)
             Diagnostics.lastUnarmedRaiseMs = System.currentTimeMillis()
@@ -338,6 +397,120 @@ class RaiseToTalkService : Service() {
             // A take in flight ends on the short budget once the
             // wrist drops, so lowering the arm finishes the dictation.
             session?.onWristLowered()
+        }
+    }
+
+    /** The detector clock's last phase, for twist phase events. */
+    private var lastTwistPhase: TwistDecision.Phase? = null
+
+    /**
+     * Twist decisions map straight onto the toggle: idle starts a
+     * recording, a running take (this service's or the activity's)
+     * stops and sends. The detector already refused an idle start
+     * without mic/on-body; a stop works regardless, because ending a
+     * take never needs the microphone.
+     */
+    private fun handleTwistDecision(decision: TwistDecision, row: Diagnostics.TraceRow) {
+        // Phase transitions are cheap to log only into REFRACTORY
+        // (the fired state) and SETTLING; IDLE<->TWISTING flaps per
+        // stroke and would spam, like RAISING for raise.
+        if (decision.phase != lastTwistPhase) {
+            val from = lastTwistPhase
+            lastTwistPhase = decision.phase
+            if (decision.phase == TwistDecision.Phase.REFRACTORY) {
+                Diagnostics.event(
+                    this, "twist_phase",
+                    mapOf("to" to "REFRACTORY", "from" to (from?.toString() ?: "null")),
+                )
+            }
+        }
+        val signature = mapOf(
+            "peak_gyro" to decision.peakGyro,
+            "angle_deg" to decision.angleDeg,
+            "duration_ms" to decision.durationMs,
+        )
+        if (decision.aborted) {
+            Diagnostics.onTwistAbort(this)
+            // Rate limited: walking keeps candidates alive and dying
+            // continuously and each one must not become a log line.
+            val now = System.currentTimeMillis()
+            if (now - lastTwistAbortLogMs >= 2000L) {
+                lastTwistAbortLogMs = now
+                Diagnostics.event(
+                    this, "twist_abort",
+                    mapOf(
+                        "reason" to decision.abortReason,
+                        "angle_deg" to decision.angleDeg,
+                        "peak_gyro" to decision.peakGyro,
+                    ),
+                )
+            }
+            return
+        }
+        if (decision.toggle) {
+            Diagnostics.onTwist(this)
+            if (stopOngoingTake()) {
+                Diagnostics.onTwistStop(this)
+                Diagnostics.event(
+                    this, "twist_detected",
+                    signature + mapOf("action" to "stop"),
+                )
+                Diagnostics.persistWindow(this, "triggered", "twist:stop", signature)
+            } else {
+                Diagnostics.onTwistStart(this)
+                Diagnostics.event(
+                    this, "twist_detected",
+                    signature + mapOf(
+                        "action" to "start",
+                        "screen_interactive" to row.screenInteractive,
+                        "on_body" to row.onBody,
+                    ),
+                )
+                Diagnostics.persistWindow(this, "triggered", "twist:start", signature)
+                startSession(twist = true)
+            }
+        } else if (decision.blocked) {
+            Diagnostics.onTwist(this)
+            Diagnostics.onTwistBlocked(this, decision.gateReason)
+            Diagnostics.event(
+                this, "twist_detected",
+                signature + mapOf(
+                    "action" to "blocked:${decision.gateReason}",
+                    "mic_authorized" to micAuthorized,
+                    "on_body" to row.onBody,
+                ),
+            )
+            Diagnostics.persistWindow(
+                this, "blocked", "twist_blocked:${decision.gateReason}", signature,
+            )
+        }
+    }
+
+    /**
+     * Stops whatever take is running, so the twist acts as the stop
+     * half of the toggle. The service's own take ends through the
+     * session; an activity-owned take (manual launch) ends exactly
+     * like its 10 minute cap: stop, queue, exit. True when something
+     * was stopped.
+     */
+    private fun stopOngoingTake(): Boolean {
+        return when {
+            recordingActive -> {
+                requestTwistStop()
+                true
+            }
+            MainActivity.recordingNow -> {
+                val hook = MainActivity.stopFromTrigger
+                if (hook != null) {
+                    mainHandler.post { hook() }
+                    true
+                } else {
+                    // The activity is being destroyed; its own teardown
+                    // ends the take. The twist deliberately does nothing.
+                    false
+                }
+            }
+            else -> false
         }
     }
 
@@ -429,10 +602,7 @@ class RaiseToTalkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun startSensors() {
-        // A new detector starts from UNKNOWN; the phase-transition log
-        // must not compare against the old detector's last phase.
-        lastDecisionPhase = null
-        detector = RaiseDetector(TuningPrefs.load(this))
+        rebuildDetectors(logReload = false)
         val gravity = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
         if (gravity == null) {
             // Gravity is a fused virtual sensor; every Wear device
@@ -459,18 +629,41 @@ class RaiseToTalkService : Service() {
         sensorManager.unregisterListener(sensorListener)
     }
 
-    private fun reloadDetector() {
+    /**
+     * Builds the active trigger mode's detector from the current
+     * TuningPrefs. Modes are exclusive: exactly one detector exists.
+     * A trigger-mode change lands here too, because the settings
+     * surface restarts the service (or the next ACTION_START hits
+     * startSensors) and this picks up the new mode.
+     */
+    private fun rebuildDetectors(logReload: Boolean) {
+        lastDecisionPhase = null
+        lastTwistPhase = null
+        val tuning = TuningPrefs.load(this)
+        val mode = TriggerPrefs.mode(this)
+        raiseDetector = if (mode == TriggerPrefs.Mode.RAISE) RaiseDetector(tuning) else null
+        twistDetector = if (mode == TriggerPrefs.Mode.TWIST) TwistDetector(tuning) else null
+        if (logReload) {
+            Diagnostics.event(this, "tuning_reloaded", mapOf("mode" to mode.toString()))
+        }
+    }
+
+    private fun reloadDetectors() {
         // Only the hot-reload path logs: a service start constructs
         // its detector without a reload event.
-        lastDecisionPhase = null
-        detector = RaiseDetector(TuningPrefs.load(this))
-        Diagnostics.event(this, "tuning_reloaded", emptyMap())
+        rebuildDetectors(logReload = true)
     }
 
     // ---- notifications ---------------------------------------------
 
-    private fun idleNotification(): Notification =
-        baseNotification("Raise to talk on", "Raise your wrist and talk.")
+    private fun idleNotification(): Notification {
+        val twist = TriggerPrefs.mode(this) == TriggerPrefs.Mode.TWIST
+        return if (twist) {
+            baseNotification("Twist to talk on", "Twist your wrist to talk.")
+        } else {
+            baseNotification("Raise to talk on", "Raise your wrist and talk.")
+        }
+    }
 
     private fun listeningNotification(): Notification =
         baseNotification("Listening", "Say your command.")
@@ -511,15 +704,19 @@ class RaiseToTalkService : Service() {
 
     // ---- the audio session ------------------------------------------
 
-    private fun startSession() {
+    private fun startSession(twist: Boolean) {
         if (session?.running == true) return
-        val s = AudioSession()
+        val s = AudioSession(twist)
         session = s
-        Thread(s, "raise-audio").start()
+        Thread(s, if (twist) "twist-audio" else "raise-audio").start()
     }
 
     private fun requestStop(block: Boolean) {
         session?.requestStop(block)
+    }
+
+    private fun requestTwistStop() {
+        session?.requestStop(block = false, reason = "twist")
     }
 
     private fun requestDiscard(block: Boolean) {
@@ -567,8 +764,7 @@ class RaiseToTalkService : Service() {
         try {
             // Each replay is a fresh detector session: trace time and
             // wall time must not mix across replays.
-            lastDecisionPhase = null
-            detector = RaiseDetector(TuningPrefs.load(this))
+            rebuildDetectors(logReload = false)
             // Both shapes arrive here: a JSON array (persisted-window
             // replay) and NDJSON (raw rows inline from the ADB hook).
             val arr: org.json.JSONArray = if (traceJson.trimStart().startsWith("[")) {
@@ -590,6 +786,14 @@ class RaiseToTalkService : Service() {
                 val t = o.getLong("t")
                 val gz = o.getDouble("gz").toFloat()
                 val gy = o.getDouble("gy").toFloat()
+                // Rows captured by builds that already log the gyro
+                // vector carry it; legacy rows default to zero, which
+                // is deliberate: a magnitude-only row has no axis, so
+                // it can never look like a twist to the new detector,
+                // and the raise path keeps reading the magnitude.
+                val wx = o.optDouble("wx", 0.0).toFloat()
+                val wy = o.optDouble("wy", 0.0).toFloat()
+                val wz = o.optDouble("wz", 0.0).toFloat()
                 val ob = o.optInt("ob", 1) == 1
                 val sc = o.optInt("sc", 0) == 1
                 val dt = if (prevT < 0) 0L else t - prevT
@@ -598,17 +802,33 @@ class RaiseToTalkService : Service() {
                 mainHandler.postDelayed({
                     replayScreenState = sc
                     replayOnBody = ob
-                    gyroMag = gy
+                    gyroMag = if (wx == 0f && wy == 0f && wz == 0f) gy else magnitude(floatArrayOf(wx, wy, wz))
+                    gyroX = wx
+                    gyroY = wy
+                    gyroZ = wz
                     // Synthesize the gravity event the detector path
                     // consumes, from the row's gz norm, and decide on
                     // the TRACE's clock: pacing compresses real time,
                     // so wall-clock deltas would never satisfy the
-                    // detector's down/hold durations.
+                    // detector's hold/refractory durations.
                     val g = gz * 9.81f
-                    val ev = SensorEventFake(
-                        floatArrayOf(0f, kotlin.math.sqrt((9.81f * 9.81f - g * g).coerceAtLeast(0f)), g)
+                    val grav = floatArrayOf(
+                        0f,
+                        kotlin.math.sqrt((9.81f * 9.81f - g * g).coerceAtLeast(0f)),
+                        g,
                     )
-                    onReplayedGravity(ev, traceT = t)
+                    val row = Diagnostics.TraceRow(
+                        tMs = System.currentTimeMillis(),
+                        gzNorm = gz,
+                        gyroMag = gyroMag,
+                        onBody = ob,
+                        screenInteractive = sc,
+                        wx = wx,
+                        wy = wy,
+                        wz = wz,
+                    )
+                    Diagnostics.traceAppend(row)
+                    feedDetectors(row, detTMs = t, gravX = grav[0], gravY = grav[1], gravZ = grav[2])
                 }, delayAcc)
             }
             mainHandler.postDelayed({ replayControlsGateInputs = false }, delayAcc + 500)
@@ -620,51 +840,22 @@ class RaiseToTalkService : Service() {
         return START_STICKY
     }
 
-    private fun onReplayedGravity(ev: SensorEventFake, traceT: Long) {
-        if (instance == null) return
-        val gx = ev.values[0]
-        val gy = ev.values[1]
-        val gz = ev.values[2]
-        val norm = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz)
-        if (norm < 1f) return
-        val gzNorm = gz / norm
-        val screen = replayScreenState
-        val onBodyNow = replayOnBody
-        val row = Diagnostics.TraceRow(
-            tMs = System.currentTimeMillis(),
-            gzNorm = gzNorm,
-            gyroMag = gyroMag,
-            onBody = onBodyNow,
-            screenInteractive = screen,
-        )
-        Diagnostics.traceAppend(row)
-        val det = detector ?: return
-        val decision = det.onSample(
-            DetectorSample(
-                tMs = traceT,
-                gzNorm = gzNorm,
-                gyroMag = gyroMag,
-                onBody = onBodyNow,
-                screenInteractive = screen,
-                dndBlocked = dndActive(),
-                micAvailable = micAuthorized,
-                recording = recordingActive || MainActivity.recordingNow,
-            )
-        )
-        handleDecision(decision, row)
-    }
-
-    /** Minimal stand-in for SensorEvent (final class in the framework). */
-    class SensorEventFake(val values: FloatArray)
-
     /** The audio session's internal phases. */
     private enum class SessionPhase { LISTENING, RECORDING }
 
     /**
-     * One raise's audio lifecycle: open the mic, buffer pre-speech,
-     * gate, then record to a WAV clip and hand it to the queue.
+     * One take's audio lifecycle, in either trigger mode:
+     * - RAISE (twist=false): open the mic, buffer pre-speech, run the
+     *   voice gate over the listening window, then record to a WAV
+     *   clip and hand it to the queue.
+     * - TWIST (twist=true): the gesture IS the confirmation, so the
+     *   recording starts the moment the mic is open, with the red UI
+     *   when launch rules allow it. Silence never ends a take early:
+     *   the long budget is the only silence end (the 10 minute cap
+     *   still bounds everything), and a take with too little speech
+     *   evidence is discarded instead of sending noise.
      */
-    private inner class AudioSession : Runnable {
+    private inner class AudioSession(private val twist: Boolean) : Runnable {
         @Volatile
         var running = true
             private set
@@ -672,12 +863,18 @@ class RaiseToTalkService : Service() {
         @Volatile
         private var stopRequested = false
 
+        /** Why the take is being stopped: the auto_stop event and the
+         * clip's upload label carry it (tap, twist, notification). */
+        @Volatile
+        private var stopReason = "tap"
+
         /** Stop like a tap (queue + end cue) when false; stop like the
          * settings hold (delete, no end cue) when true. */
         @Volatile
         private var discardRequested = false
 
-        fun requestStop(block: Boolean) {
+        fun requestStop(block: Boolean, reason: String = "tap") {
+            stopReason = reason
             stopRequested = true
             if (block) {
                 joinSelf()
@@ -776,10 +973,16 @@ class RaiseToTalkService : Service() {
             val silence = SilenceStop(
                 tuning.silenceStopMs,
                 tuning.dictationStopMs,
-                tuning.dictationArmMs,
+                // A twist take runs the long budget from the first
+                // moment (dictationArmMs 0 = armed immediately): the
+                // wearer closes the take with another twist, so
+                // silence is only the safety net for a take left
+                // running, never the normal end.
+                if (twist) 0L else tuning.dictationArmMs,
                 maxSpeechRms = tuning.speechCeilingRms,
- )
+            )
             silencePolicy = silence
+            val takePolicy = TwistTakePolicy(tuning.twistMinSpeechMs)
 
             try {
                 rec.startRecording()
@@ -789,11 +992,6 @@ class RaiseToTalkService : Service() {
                 return
             }
             recordingActive = true
-            mainHandler.post { showNotification(listeningNotification()) }
-            Diagnostics.event(
-                this@RaiseToTalkService, "listening",
-                mapOf("window_ms" to tuning.listeningWindowMs, "mic_authorized" to micAuthorized),
-            )
 
             var phase = SessionPhase.LISTENING
             var listenStartMs = 0L
@@ -806,6 +1004,50 @@ class RaiseToTalkService : Service() {
             var dictationLogged = false
             var lastChunkAtMs = 0L
             val t0 = System.currentTimeMillis()
+
+            if (twist) {
+                // The gesture already said go: no listening window, no
+                // voice gate. Record from the first chunk, cue the
+                // start haptic, and paint the recording UI when launch
+                // rules allow (the eyes-free path is the notification
+                // plus another twist, exactly like raise's fallback).
+                try {
+                    clipId = ClipStore.newClipId()
+                    clipFile = File(
+                        ClipStore.pendingDir(this@RaiseToTalkService),
+                        "$clipId.wav",
+                    )
+                    writer = WavClipWriter(clipFile)
+                    writer.open()
+                    recordedAt = System.currentTimeMillis()
+                    ClipStore.stampRecordedAt(
+                        this@RaiseToTalkService, clipId, recordedAt
+                    )
+                } catch (e: Exception) {
+                    recordingActive = false
+                    clipFile?.delete()
+                    clipId?.let { ClipStore.recordedAtFile(this@RaiseToTalkService, it).delete() }
+                    micFailed("clip open: $e")
+                    return
+                }
+                phase = SessionPhase.RECORDING
+                confirmMs = System.currentTimeMillis()
+                Haptics.recordingStarted(this@RaiseToTalkService)
+                mainHandler.post {
+                    showNotification(recordingNotification())
+                    tryLaunchRecordingUi()
+                }
+                Diagnostics.event(
+                    this@RaiseToTalkService, "twist_record_start",
+                    mapOf("clip" to clipId, "mic_authorized" to micAuthorized),
+                )
+            } else {
+                mainHandler.post { showNotification(listeningNotification()) }
+                Diagnostics.event(
+                    this@RaiseToTalkService, "listening",
+                    mapOf("window_ms" to tuning.listeningWindowMs, "mic_authorized" to micAuthorized),
+                )
+            }
 
             // How long a recording may sit without a single chunk
             // after a stop was requested before the take is ended by
@@ -820,15 +1062,24 @@ class RaiseToTalkService : Service() {
             // finished take must always clear recordingActive, which
             // the session finally owns; these only decide the clip's
             // fate and the events.
-            fun discardTake() {
-                // Settings-hold semantics: the recording this UI
-                // interrupted is deleted, never queued, no end cue.
+            fun discardTake(reason: String) {
+                // Deleted, never queued, no end cue: the settings-hold
+                // semantics, shared by the hold itself and by twist
+                // takes that hold no speech at all (noise must not
+                // upload).
                 Diagnostics.event(
                     this@RaiseToTalkService, "discard",
-                    mapOf("reason" to "settings_hold", "clip" to clipId, "ms" to recordedMs),
+                    mapOf(
+                        "reason" to reason,
+                        "clip" to clipId,
+                        "ms" to recordedMs,
+                        "speech_ms" to silence.totalSpeechMs,
+                    ),
                 )
+                Diagnostics.onDiscarded(this@RaiseToTalkService, if (twist) "twist" else "raise")
                 Diagnostics.persistWindow(
-                    this@RaiseToTalkService, "discarded", "discard:settings_hold", emptyMap(),
+                    this@RaiseToTalkService, "discarded", "discard:$reason",
+                    if (twist) mapOf("speech_ms" to silence.totalSpeechMs) else emptyMap(),
                 )
                 writer?.abort()
                 clipId?.let {
@@ -873,6 +1124,23 @@ class RaiseToTalkService : Service() {
                 }
             }
 
+            /** The one send-or-discard decision for every end reason. */
+            fun finishTake(reason: String) {
+                if (discardRequested) {
+                    discardTake("settings_hold")
+                    return
+                }
+                // Twist contract: a take with too little speech
+                // evidence is noise (the gesture's haptic, room tone);
+                // discard it silently instead of sending a clip that
+                // transcribes as a bare period.
+                if (twist && !takePolicy.shouldSend(silence.totalSpeechMs, discardRequested)) {
+                    discardTake("no_speech")
+                    return
+                }
+                endTake(reason)
+            }
+
             try {
                 loop@ while (running) {
                     val nowGuard = System.currentTimeMillis()
@@ -904,18 +1172,17 @@ class RaiseToTalkService : Service() {
                         // recording gate up until force-stop.
                         if (nowGuard - confirmMs >= MAX_RECORD_MS) {
                             stopRequested = true
-                            if (discardRequested) discardTake() else endTake("max_duration")
+                            finishTake("max_duration")
                             break@loop
                         }
                         if (stopRequested &&
                             lastChunkAtMs > 0L &&
                             nowGuard - lastChunkAtMs >= micStallMs
                         ) {
-                            // A stop (tap, settings hold, notification
-                            // stop) whose audio stream died mid-take:
-                            // end the take exactly as a live chunk
-                            // would have.
-                            if (discardRequested) discardTake() else endTake("tap")
+                            // A stop (tap, twist, notification stop)
+                            // whose audio stream died mid-take: end the
+                            // take exactly as a live chunk would have.
+                            finishTake(stopReason)
                             break@loop
                         }
                     }
@@ -1042,11 +1309,7 @@ class RaiseToTalkService : Service() {
                             }
                             val silenceHit = signal == SilenceStop.Signal.STOP
                             if (silenceHit || stopRequested) {
-                                if (discardRequested) {
-                                    discardTake()
-                                } else {
-                                    endTake(if (silenceHit) "silence" else "tap")
-                                }
+                                finishTake(if (silenceHit) "silence" else stopReason)
                                 break@loop
                             }
                         }

@@ -11,13 +11,19 @@ identity, never changed).
 app/src/main/java/com/connor/wearvoice/
   MainActivity.kt         # recording flow, gestures, settings routing
                           # (AssistActivity subclasses it for the assist entry)
-  RaiseToTalkService.kt   # raise-to-talk foreground service: wrist
-                          # detector, mic while-in-use rules, pre-speech
-                          # buffer, voice gate, WAV recording, notifications
-  RaiseDetector.kt        # pure raise state machine (orientation, gates)
+  RaiseToTalkService.kt   # the trigger foreground service (twist and
+                          # raise modes): wrist detector, mic while-in-use
+                          # rules, pre-speech buffer, voice gate, WAV
+                          # recording, notifications
+  TwistDetector.kt        # pure wrist-twist state machine (the default
+                          # trigger) + the twist take-end policy
+  RaiseDetector.kt        # pure raise state machine (selectable trigger)
+                          # (orientation, gates)
   VoiceGate.kt            # pure energy VAD: listening window + silence stop
   TuningPrefs.kt          # tunable thresholds, ADB-settable, no rebuild
-  RaisePrefs.kt           # the raise-to-talk on/off switch (default on)
+  RaisePrefs.kt           # the old raise on/off switch; kept as the
+                          # migration source for TriggerPrefs
+  TriggerPrefs.kt         # the trigger mode: twist (default) / raise / off
   Diagnostics.kt          # event log, counters, sensor-trace ring,
                           # labeled windows (the tuning dataset), export
   WavClipWriter.kt        # streaming PCM WAV writer (raise clips)

@@ -57,13 +57,20 @@ object Diagnostics {
     private val trace = ArrayDeque<TraceRow>()
     private const val LOCK = "diagnostics-lock"
 
-    /** One sensor sample as stored in the ring and the window files. */
+    /** One sensor sample as stored in the ring and the window files.
+     * wx/wy/wz carry the full gyro vector (the twist detector needs
+     * the rotation axis, not just its magnitude); rows captured by
+     * older builds default them to 0, and the raise path still reads
+     * only gyroMag, so old fixtures replay unchanged. */
     data class TraceRow(
         val tMs: Long,
         val gzNorm: Float,
         val gyroMag: Float,
         val onBody: Boolean,
         val screenInteractive: Boolean,
+        val wx: Float = 0f,
+        val wy: Float = 0f,
+        val wz: Float = 0f,
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("t", tMs)
@@ -71,6 +78,9 @@ object Diagnostics {
             .put("gy", gyroMag.toDouble())
             .put("ob", if (onBody) 1 else 0)
             .put("sc", if (screenInteractive) 1 else 0)
+            .put("wx", wx.toDouble())
+            .put("wy", wy.toDouble())
+            .put("wz", wz.toDouble())
     }
 
     // ---- events ----------------------------------------------------
@@ -149,6 +159,32 @@ object Diagnostics {
         bump(context, "raise_without_down")
     }
 
+    /** A completed twist: toggle, blocked, or a stop action. */
+    fun onTwist(context: Context) {
+        bump(context, "twists")
+    }
+
+    fun onTwistStart(context: Context) {
+        bump(context, "twist_starts")
+    }
+
+    fun onTwistStop(context: Context) {
+        bump(context, "twist_stops")
+    }
+
+    fun onTwistBlocked(context: Context, reason: String) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit()
+            .putInt("twist_blocks", p.getInt("twist_blocks", 0) + 1)
+            .putInt("twist_blocks_$reason", p.getInt("twist_blocks_$reason", 0) + 1)
+            .putLong("twist_block_last_ms", System.currentTimeMillis())
+            .apply()
+    }
+
+    fun onTwistAbort(context: Context) {
+        bump(context, "twist_aborts")
+    }
+
     fun onServiceStart(context: Context) {
         bump(context, "service_starts")
     }
@@ -171,10 +207,19 @@ object Diagnostics {
             row("Missed triggers", "missed"),
             row("Raises w/o lowered", "raise_without_down"),
             row("Service starts", "service_starts"),
+            row("Twists", "twists"),
+            row("Twist starts", "twist_starts"),
+            row("Twist stops", "twist_stops"),
+            row("Twist blocks", "twist_blocks"),
+            row("Twist aborts", "twist_aborts"),
         )
         for (reason in listOf("offbody", "screen_interactive", "dnd", "mic_unavailable", "recording")) {
             val n = p.getInt("blocks_$reason", 0)
             if (n > 0) rows.add("Blocks: $reason: $n")
+        }
+        for (reason in listOf("offbody", "mic_unavailable")) {
+            val n = p.getInt("twist_blocks_$reason", 0)
+            if (n > 0) rows.add("Twist blocks: $reason: $n")
         }
         return rows
     }
@@ -334,6 +379,9 @@ object Diagnostics {
                 gyroMag = o.getDouble("gy").toFloat(),
                 onBody = o.getInt("ob") == 1,
                 screenInteractive = o.getInt("sc") == 1,
+                wx = o.optDouble("wx", 0.0).toFloat(),
+                wy = o.optDouble("wy", 0.0).toFloat(),
+                wz = o.optDouble("wz", 0.0).toFloat(),
             )
         }
         return header to rows

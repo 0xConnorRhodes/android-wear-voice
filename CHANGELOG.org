@@ -1,5 +1,62 @@
 #+title: wear_voice android app changelog
 
+* A wrist twist replaces the raise trigger: one twist starts, a second stops and sends
+
+<2026-12-19 Sat>
+
+Raise-to-talk kept failing the wear test in ways no threshold could
+fix: nearby speech and audiobook playback confirmed unwanted arms,
+and the silence auto-stop cut long dictation off mid-sentence. The
+new default trigger is a deliberate gesture instead of a detected
+posture: a wrist twist about the forearm axis. One twist starts
+recording immediately (the gesture is the confirmation, so there is
+no voice gate and no listening window), and a second twist stops and
+sends through the existing queue and upload path. The recording
+screen still answers tap to stop and hold for settings, and the 10
+minute cap still bounds every take.
+
+The detector reads the full gyroscope vector plus gravity and looks
+for the twist's physical signature: a fast rotation about one axis
+that stays roughly perpendicular to gravity (the horizontal forearm
+axis), with the gravity vector sweeping through the plane
+perpendicular to it. The stroke has to integrate at least 60 degrees
+within 600 ms and then settle before anything fires, and a refractory
+window after each toggle absorbs the return half of the same motion,
+so one physical twist can never count twice. Walking's arm swing
+never starts at all (it turns about the vertical, parallel to
+gravity), and a small wobble aborts at the reversal it must pass
+through. There is no absolute orientation gate on purpose: the first
+twist ends with the watch face pointing at the wearer, and the
+stopping twist starts exactly from there.
+
+A twist take runs the long silence budget only, so a thinking pause
+never ends it; the safety net for a take left running is a silence
+cap plus the 10 minute cap. A take that ends holding too little
+speech evidence (the gesture's haptic, room tone) is discarded
+silently instead of uploading noise. Stopping works whatever the
+microphone state is, and a twist during a manually started recording
+stops and sends that take too.
+
+Raise-to-talk is still there, selectable in Settings under Trigger
+(twist, raise, off), but nothing fires by default except twist; the
+two detectors never listen at the same time. An install where raise
+had been switched off keeps its off state across the upgrade. All
+thresholds are adb-settable tuning parameters with the same live
+reload as the existing ones, and every completed twist logs its peak
+angular velocity, integrated angle, duration, and the action it took,
+plus counters on the diagnostics screen.
+
+The debug replay hook and the persisted trace windows carry the gyro
+vector now, so a captured or synthetic trace drives the twist
+detector through the exact path live sensor data takes. Regression
+tests pin the toggle contract on synthetic traces: a clean twist
+toggles once, the return half cannot re-toggle, raise-shaped motion
+and walking oscillation stay inert, a twist during a recording
+toggles without a microphone, and a no-speech take discards. A new
+end-to-end scenario drives the whole toggle on the emulator: twist
+start, held pause, twist stop, upload, noise discard, and a legacy
+raise trace that must do nothing.
+
 * Stuck detector phase fixed: finished takes and restarts always re-arm (v20)
 
 <2026-12-19 Sat>

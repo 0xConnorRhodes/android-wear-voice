@@ -60,9 +60,9 @@ internal fun SettingsHomeScreen(
     serverBaseUrl: String?,
     startPattern: HapticPattern,
     endPattern: HapticPattern,
-    raiseEnabled: Boolean,
+    triggerMode: TriggerPrefs.Mode,
     interactive: Boolean,
-    onToggleRaise: () -> Unit,
+    onCycleTrigger: () -> Unit,
     onOpenServer: () -> Unit,
     onOpenCue: (CueKind) -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -85,10 +85,14 @@ internal fun SettingsHomeScreen(
             modifier = Modifier.padding(bottom = 8.dp),
         )
         SettingsRow(
-            label = "Raise to talk",
-            summary = if (raiseEnabled) "On. Raise your wrist to talk." else "Off",
+            label = "Trigger",
+            summary = when (triggerMode) {
+                TriggerPrefs.Mode.TWIST -> "Twist to start and stop"
+                TriggerPrefs.Mode.RAISE -> "Raise wrist to talk"
+                TriggerPrefs.Mode.OFF -> "Off"
+            },
             interactive = interactive,
-            onClick = onToggleRaise,
+            onClick = onCycleTrigger,
         )
         SettingsRow(
             label = "Server",
@@ -173,6 +177,17 @@ internal fun DiagnosticsScreen(
             color = SelectedBlue,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            text = "Twist: start ${tuning.twistStartGyro} rad/s, " +
+                "${tuning.twistAngleDeg} deg in ${tuning.twistWindowMs} ms, " +
+                "settle ${tuning.twistSettleGyro} rad/s, " +
+                "refractory ${tuning.twistRefractoryMs} ms, " +
+                "send after ${tuning.twistMinSpeechMs} ms speech",
+            style = MaterialTheme.typography.bodySmall,
+            color = SelectedBlue,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp),
         )
         if (status.isNotEmpty()) {
             Text(
