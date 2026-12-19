@@ -316,41 +316,6 @@ internal fun ServerEditorScreen(
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
-        var testResult by remember { mutableStateOf<String?>(null) }
-        var testing by remember { mutableStateOf(false) }
-        val testScope = rememberCoroutineScope()
-        SettingsRow(
-            label = if (testing) "Testing..." else "Test connection",
-            summary = when {
-                baseUrl.isBlank() || token.isBlank() -> "URL and token required"
-                testResult != null -> (testResult ?: "").take(120)
-                else -> "Reach the upload route with the token"
-            },
-            interactive = interactive && !testing,
-            onClick = {
-                testing = true
-                testScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                    val result = try {
-                        val conn = java.net.URL(
-                            baseUrl.trim().trimEnd('/') + "/wear/voice"
-                        ).openConnection() as java.net.HttpURLConnection
-                        conn.connectTimeout = 10_000
-                        conn.readTimeout = 15_000
-                        conn.setRequestProperty("x-wear-token", token)
-                        conn.requestMethod = "GET"
-                        val code = conn.responseCode
-                        val verdict = if (code in 200..299) "OK" else "Failed"
-                        "$verdict: HTTP $code"
-                    } catch (e: Exception) {
-                        "Failed: ${e.javaClass.name}: ${e.message}"
-                    }
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        testResult = result
-                        testing = false
-                    }
-                }
-            },
-        )
         SettingsRow(
             label = if (imported) "Import another settings file" else "Import settings file",
             summary = "From the synced settings folder",
