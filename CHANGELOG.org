@@ -2,7 +2,7 @@
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
-* Settings import for the upload server
+* Settings import for the upload server (v14)
 
 First setup no longer means typing the server URL and token by hand.
 The server editor gains an Import settings file row: pick a settings
