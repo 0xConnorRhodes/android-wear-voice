@@ -36,8 +36,14 @@ object TuningPrefs {
         /** How far the loud level must clear the window's measured
          * quiet floor (as a ratio) before speech confirms. */
         val speechSwingRatio: Float,
-        /** Trailing silence that stops a confirmed recording. */
+        /** Trailing silence that stops a confirmed recording: the
+         * short budget (false confirms, wrist lowered). */
         val silenceStopMs: Long,
+        /** Trailing silence that stops a take once it holds real
+         * dictation (dictationArmMs of speech or more). */
+        val dictationStopMs: Long,
+        /** In-band speech time that graduates a take to dictation. */
+        val dictationArmMs: Long,
         /** Pre-speech ring buffer kept in memory at arm time. */
         val prespeechBufferMs: Long,
     )
@@ -53,6 +59,8 @@ object TuningPrefs {
     const val KEY_SPEECH_CEILING_RMS = "speech_ceiling_rms"
     const val KEY_SPEECH_SWING_RATIO = "speech_swing_ratio"
     const val KEY_SILENCE_STOP_MS = "silence_stop_ms"
+    const val KEY_DICTATION_STOP_MS = "dictation_stop_ms"
+    const val KEY_DICTATION_ARM_MS = "dictation_arm_ms"
     const val KEY_PRESPEECH_BUFFER_MS = "prespeech_buffer_ms"
 
     /** Defaults, also the reset target. */
@@ -66,6 +74,8 @@ object TuningPrefs {
         speechCeilingRms = 0.085f,
         speechSwingRatio = 1.8f,
         silenceStopMs = 1800L,
+        dictationStopMs = 8000L,
+        dictationArmMs = 2000L,
         prespeechBufferMs = 2000L,
     )
 
@@ -82,6 +92,8 @@ object TuningPrefs {
             speechCeilingRms = p.getFloat(KEY_SPEECH_CEILING_RMS, d.speechCeilingRms),
             speechSwingRatio = p.getFloat(KEY_SPEECH_SWING_RATIO, d.speechSwingRatio),
             silenceStopMs = p.getLong(KEY_SILENCE_STOP_MS, d.silenceStopMs),
+            dictationStopMs = p.getLong(KEY_DICTATION_STOP_MS, d.dictationStopMs),
+            dictationArmMs = p.getLong(KEY_DICTATION_ARM_MS, d.dictationArmMs),
             prespeechBufferMs = p.getLong(KEY_PRESPEECH_BUFFER_MS, d.prespeechBufferMs),
         )
     }
@@ -131,6 +143,14 @@ object TuningPrefs {
             KEY_SILENCE_STOP_MS -> {
                 val v = clampLong(value.toLong(), 800L, 4000L)
                 p.putLong(KEY_SILENCE_STOP_MS, v); "${v}ms"
+            }
+            KEY_DICTATION_STOP_MS -> {
+                val v = clampLong(value.toLong(), 4000L, 20000L)
+                p.putLong(KEY_DICTATION_STOP_MS, v); "${v}ms"
+            }
+            KEY_DICTATION_ARM_MS -> {
+                val v = clampLong(value.toLong(), 500L, 5000L)
+                p.putLong(KEY_DICTATION_ARM_MS, v); "${v}ms"
             }
             KEY_PRESPEECH_BUFFER_MS -> {
                 val v = clampLong(value.toLong(), 1000L, 3000L)

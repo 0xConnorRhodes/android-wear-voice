@@ -34,6 +34,11 @@ internal object HapticPatterns {
     /** Fixed settings-entry cue: three 45 ms pulses, 60 ms gaps. */
     val SETTINGS_ENTRY = HapticPattern(pulses = 3, lengthMs = 45, gapMs = 60)
 
+    /** Fixed silence-warning cue: a single short pulse, distinct from
+     * the double-pulse start/end cues. Fires once per silence run
+     * shortly before an impending silence stop of a dictation take. */
+    val SILENCE_WARN = HapticPattern(pulses = 1, lengthMs = 30, gapMs = 30)
+
     /** Waveform timings for the default start cue. */
     val START_TIMINGS: LongArray = DEFAULT_START.waveformTimings()
 
@@ -59,6 +64,11 @@ internal object Haptics {
     /** Settings-entry cue: the fixed triple pulse; never configurable. */
     fun settingsEntered(context: Context) {
         play(context, HapticPatterns.SETTINGS_ENTRY, "settingsEntered")
+    }
+
+    /** Silence warning: the fixed single short pulse; never configurable. */
+    fun silenceWarning(context: Context) {
+        play(context, HapticPatterns.SILENCE_WARN, "silenceWarning")
     }
 
     /** Settings-screen preview of an arbitrary pattern. */

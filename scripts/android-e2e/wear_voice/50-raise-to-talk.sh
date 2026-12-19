@@ -15,6 +15,13 @@
 #      clip WAV enqueued and uploaded to the local stub (the pending
 #      dir empties with the app out of the foreground, same proof
 #      shape as 10-auto-return).
+#   4b. A long-dictation take: speech past the dictation arm budget
+#      graduates it (dictation_armed), a multi-second quiet pause does
+#      NOT stop it while the wrist stays raised, the single-pulse
+#      warning haptic fires near the end of the long budget, and a
+#      replayed wrist lower flips the take to the short budget so it
+#      ends on silence. A short false-confirm-shaped take still ends
+#      on the short budget (step 3's take, unchanged).
 #   5. Replay a raise with the watch off-body -> the detector must
 #      BLOCK (not arm), and the next manual app launch must tag the
 #      window as a missed trigger.
@@ -35,13 +42,14 @@ SERVER_PID=""
 TRACE="$(mktemp /tmp/e2e-wearvoice-trace.XXXXXX.jsonl)"
 BLOCKED_TRACE="$(mktemp /tmp/e2e-wearvoice-trace-blocked.XXXXXX.jsonl)"
 RAISED_TRACE="$(mktemp /tmp/e2e-wearvoice-trace-raised.XXXXXX.jsonl)"
+LOWERED_TRACE="$(mktemp /tmp/e2e-wearvoice-trace-lowered.XXXXXX.jsonl)"
 
 cleanup() {
     if [ -n "$SERVER_PID" ]; then
         kill "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    rm -f "$SRV_XML" "$TRACE" "$BLOCKED_TRACE" "$RAISED_TRACE"
+    rm -f "$SRV_XML" "$TRACE" "$BLOCKED_TRACE" "$RAISED_TRACE" "$LOWERED_TRACE"
 }
 trap cleanup EXIT
 
@@ -102,6 +110,24 @@ path = sys.argv[1]
 with open(path, "w") as f:
     for t in range(0, 2000, 60):
         f.write(f'{{"t":{t},"gz":0.780,"gy":0.05,"ob":1,"sc":0}}\n')
+PY
+
+# A mid-take wrist lower: raised long enough for a fresh detector to
+# complete a raise (which logs raise_without_down here, harmless),
+# then held lowered past minDownMs so the descent counts as a
+# lowering decision. The live session reads that as "wrist down".
+python3 - "$LOWERED_TRACE" <<'PY'
+import sys
+path = sys.argv[1]
+rows = []
+t = 0
+while t < 1200:
+    rows.append((t, 0.78, 0.05)); t += 60
+while t < 3000:
+    rows.append((t, 0.05, 0.02)); t += 60
+with open(path, "w") as f:
+    for tt, gz, gy in rows:
+        f.write(f'{{"t":{tt},"gz":{gz:.3f},"gy":{gy},"ob":1,"sc":0}}\n')
 PY
 
 # Upload stub (same shape as 10-auto-return): answers 200 to all.
@@ -247,6 +273,81 @@ esac
 stop_reason="$(adb_e logcat -d -s WearVoiceEvents:I 2>/dev/null | grep '"event":"auto_stop"' | tail -1 | grep -o '"reason":"[a-z_]*"')"
 echo "e2e: auto_stop: $stop_reason"
 e2e_screenshot 03-confirmed-backgound
+
+echo "e2e: [4b] long dictation: graduation, held pause, warn haptic, wrist lower stops"
+adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+    -a com.connor.wearvoice.debug.REPLAY_TRACE \
+    --es trace_b64 "$(base64 -w0 "$TRACE")" --ef speed 8 >/dev/null
+wait_event "arm" 3 20       # third arm
+adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+    -a com.connor.wearvoice.debug.INJECT_AUDIO \
+    --es pattern speech --el ms 5000 >/dev/null
+wait_event "dictation_armed" 1 20
+echo "e2e: take graduated to dictation"
+# A quiet pause far past the short budget must NOT stop a dictation
+# take while the wrist stays raised. Then speech resets the budget and
+# the take keeps going.
+adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+    -a com.connor.wearvoice.debug.INJECT_AUDIO \
+    --es pattern silence --el ms 6500 >/dev/null
+case "$(notif_title)" in
+    *Recording*) : ;;
+    *) echo "e2e: FAIL - dictation take stopped during the quiet pause (title: $(notif_title))" >&2; exit 1 ;;
+esac
+adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+    -a com.connor.wearvoice.debug.INJECT_AUDIO \
+    --es pattern speech --el ms 1200 >/dev/null
+case "$(notif_title)" in
+    *Recording*) : ;;
+    *) echo "e2e: FAIL - take did not survive the pause plus speech reset (title: $(notif_title))" >&2; exit 1 ;;
+esac
+echo "e2e: 6.5 s pause held, speech reset accepted"
+# Second pause: runs past the warning lead (long budget 8000 - lead
+# 1200), so the single-pulse warning fires; still no stop. The moment
+# the warning is seen, the wrist lowers (replayed) and the short
+# budget must end the take before the long budget can.
+adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+    -a com.connor.wearvoice.debug.INJECT_AUDIO \
+    --es pattern silence --el ms 7500 >/dev/null
+warn_seen=0
+for i in $(seq 1 40); do
+    if adb_e logcat -d -s WearVoiceHaptics:I 2>/dev/null | grep -q silenceWarning; then
+        warn_seen=1
+        adb_e shell am broadcast -n "$PKG/.DebugHooksReceiver" \
+            -a com.connor.wearvoice.debug.REPLAY_TRACE \
+            --es trace_b64 "$(base64 -w0 "$LOWERED_TRACE")" --ef speed 8 >/dev/null
+        break
+    fi
+    case "$(notif_title)" in
+        *Recording*) : ;;
+        *) echo "e2e: FAIL - dictation take stopped before the warning (title: $(notif_title))" >&2; exit 1 ;;
+    esac
+    sleep 0.3
+done
+if [ "$warn_seen" -ne 1 ]; then
+    echo "e2e: FAIL - no silence warning haptic before the long budget" >&2
+    exit 1
+fi
+wait_event "lowered" 1 10
+wait_event "auto_stop" 2 20   # step 3's short take + this one
+stop_line="$(adb_e logcat -d -s WearVoiceEvents:I 2>/dev/null | grep '"event":"auto_stop"' | tail -1)"
+case "$stop_line" in
+    *'"reason":"silence"'*) : ;;
+    *) echo "e2e: FAIL - lowered wrist did not end the take on silence ($stop_line)" >&2; exit 1 ;;
+esac
+case "$stop_line" in
+    *'"budget_ms":1800'*) : ;;
+    *) echo "e2e: FAIL - the take did not end on the lowered short budget ($stop_line)" >&2; exit 1 ;;
+esac
+speech_ms="$(echo "$stop_line" | grep -o '"speech_ms":[0-9]*' | cut -d: -f2)"
+if [ -z "$speech_ms" ] || [ "$speech_ms" -lt 2000 ]; then
+    echo "e2e: FAIL - long take ended with too little speech evidence (speech_ms=$speech_ms)" >&2
+    exit 1
+fi
+notif_title_after="$(notif_title)"
+e2e_screenshot 04b-dictation-stopped
+# The clip uploads with the rest (step 4's drain covers both takes).
+echo "e2e: dictation take held a 6.5 s pause, warned, then stopped after the wrist lowered (speech_ms=$speech_ms, notif now: $notif_title_after)"
 
 echo "e2e: [4] the clip (WAV) uploaded to the stub in the background"
 cleared=0

@@ -31,8 +31,15 @@ package com.connor.wearvoice
  *   nothing is written anywhere.
  * - [SilenceStop]: consumes (time, rms) after speech is confirmed.
  *   Trailing silence since the last speech-loud chunk reaching the
- *   budget means stop. Confirm-time is armed with a speech-loud chunk
- *   already seen, so the count starts from real speech.
+ *   active budget means stop, and the budget is two-stage:
+ *   a take with little speech evidence (a false confirm) and a take
+ *   whose wrist has lowered both end on the short budget, while a
+ *   take that has accumulated real dictation keeps a much longer
+ *   budget while the wrist stays raised, so natural pauses do not
+ *   end it. Confirm-time is armed with a speech-loud chunk already
+ *   seen, so the count starts from real speech. Speech evidence
+ *   respects the same ceiling as the gate: chunks above the ceiling
+ *   are transients, not speech, and never reset the budget.
  */
 class ListeningGate(
     private val windowMs: Long,
@@ -112,9 +119,33 @@ class ListeningGate(
     }
 }
 
-class SilenceStop(private val silenceStopMs: Long) {
+class SilenceStop(
+    /** Short budget: false-confirm guard, and the wrist-lowered stop. */
+    private val silenceStopMs: Long,
+    /** Long budget for a take that is clearly dictation. */
+    private val dictationStopMs: Long,
+    /** In-band speech time that graduates a take to dictation. */
+    private val dictationArmMs: Long,
+    /** Chunks above this ceiling are transients, never speech evidence. */
+    private val maxSpeechRms: Float,
+) {
     private var lastLoudMs = 0L
     private var sawSpeech = false
+    private var speechMs = 0L
+
+    /** The silence run (its start stamp) that already got a warning. */
+    private var warnedRunMs = -1L
+
+    /** Wrist state during the recording, fed by the detector path.
+     * Cross-thread: the sensor listener writes, the audio loop reads. */
+    @Volatile
+    private var lowered = false
+
+    /** Total in-band speech time seen since the confirm. */
+    val totalSpeechMs: Long get() = speechMs
+
+    /** True once the take holds enough speech to be dictation. */
+    val dictationArmed: Boolean get() = speechMs >= dictationArmMs
 
     /** Marks the moment speech was confirmed, starting the budget. */
     fun markSpeech(tMs: Long) {
@@ -122,19 +153,66 @@ class SilenceStop(private val silenceStopMs: Long) {
         sawSpeech = true
     }
 
+    /** Wrist lowered (or raised again) mid-take, from the detector. */
+    fun setWristLowered(value: Boolean) {
+        lowered = value
+    }
+
     /**
-     * True when trailing silence since the last speech-loud chunk has
-     * reached the stop budget. Chunks before any speech never stop the
-     * take: the recording starts at a confirmed speech moment, and
-     * stop decisions measure silence from the last loud chunk.
+     * The budget in force right now. The short budget guards two
+     * cases: a take with almost no speech evidence (a false confirm
+     * must not record for minutes even with the wrist held up), and a
+     * take whose wrist has lowered (silence after the wrist drops is
+     * the natural end of a dictation). Everything else with real
+     * speech behind it runs on the long budget.
      */
-    fun shouldStop(tMs: Long, rms: Float, speechRms: Float): Boolean {
-        if (rms >= speechRms) {
+    fun budgetMs(): Long = when {
+        !dictationArmed -> silenceStopMs
+        lowered -> silenceStopMs
+        else -> dictationStopMs
+    }
+
+    enum class Signal { NONE, WARN, STOP }
+
+    /**
+     * Feed one chunk's RMS ending at [tMs]. Returns STOP when trailing
+     * silence has reached the active budget, WARN once per silence run
+     * shortly before a budget big enough to warn about expires, and
+     * NONE otherwise. Chunks before any speech never stop the take:
+     * the recording starts at a confirmed speech moment, and stop
+     * decisions measure silence from the last in-band speech chunk.
+     */
+    fun onChunk(tMs: Long, rms: Float, speechRms: Float, chunkMs: Long = 20): Signal {
+        if (rms >= speechRms && rms <= maxSpeechRms) {
             lastLoudMs = tMs
             sawSpeech = true
+            speechMs += chunkMs
+            warnedRunMs = -1L
+            return Signal.NONE
         }
-        if (!sawSpeech) return false
-        return tMs - lastLoudMs >= silenceStopMs
+        if (!sawSpeech) return Signal.NONE
+        val silence = tMs - lastLoudMs
+        val budget = budgetMs()
+        if (silence >= budget) return Signal.STOP
+        // A warning is only meaningful when there is real lead time:
+        // the short budgets (false confirm, wrist lowered) end too
+        // fast to buzz about.
+        if (budget >= WARN_MIN_BUDGET_MS &&
+            silence >= budget - WARN_LEAD_MS &&
+            warnedRunMs != lastLoudMs
+        ) {
+            warnedRunMs = lastLoudMs
+            return Signal.WARN
+        }
+        return Signal.NONE
+    }
+
+    private companion object {
+        /** Warn this long before an impending stop. */
+        const val WARN_LEAD_MS = 1200L
+
+        /** Budgets below this end too fast for a warning to help. */
+        const val WARN_MIN_BUDGET_MS = 2500L
     }
 }
 

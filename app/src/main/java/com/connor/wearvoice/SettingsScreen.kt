@@ -167,7 +167,8 @@ internal fun DiagnosticsScreen(
                 "window ${tuning.listeningWindowMs} ms, " +
                 "speech ${tuning.speechRms}-${tuning.speechCeilingRms}, " +
                 "swing x${tuning.speechSwingRatio}, " +
-                "silence ${tuning.silenceStopMs} ms",
+                "silence ${tuning.silenceStopMs} ms, " +
+                "dictation ${tuning.dictationStopMs} ms after ${tuning.dictationArmMs} ms speech",
             style = MaterialTheme.typography.bodySmall,
             color = SelectedBlue,
             textAlign = TextAlign.Center,

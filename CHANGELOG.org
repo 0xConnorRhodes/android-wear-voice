@@ -1,5 +1,24 @@
 #+title: wear_voice android app changelog
 
+* Long dictation takes with a wrist-aware silence stop
+
+A confirmed raise recording no longer ends at the first pause. Once a
+take holds dictation_arm_ms of speech evidence (2 s by default,
+adjustable over ADB), trailing silence is judged against a much longer
+dictation_stop_ms budget (8 s by default) instead of the short
+silence_stop_ms one, so natural thinking pauses keep recording. Any
+speech chunk resets the budget, and a single short haptic pulse warns
+shortly before an impending silence stop of a long take.
+
+The short budget still does its old job in the two places it matters.
+A false confirm, a take with almost no speech evidence, still ends at
+silence_stop_ms even with the wrist held up. And once the wrist
+lowers, the take switches back to the short budget, so dropping the
+arm ends the recording on the following silence instead of recording
+on. Raising the wrist again before that budget elapses returns the
+take to the long one. Tap to stop, the 10 minute cap, and the
+listening window are unchanged.
+
 * Speech-shaped confirms, tuning without a restart, visible unlowered raises (v17)
 
 The voice gate now confirms only evidence shaped like speech, by two

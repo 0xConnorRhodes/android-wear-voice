@@ -2,13 +2,14 @@ package com.connor.wearvoice
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * The voice gate: speech inside the listening window confirms, the
- * window expiring quietly discards, and a confirmed recording stops on
- * trailing silence.
+ * window expiring quietly discards, and a confirmed recording stops
+ * on trailing silence under a two-stage budget.
  */
 class VoiceGateTest {
 
@@ -169,46 +170,240 @@ class VoiceGateTest {
         assertEquals(ListeningGate.Verdict.EXPIRED, verdict)
     }
 
+    // ---- silence stop: the two-stage budget (v18) --------------------
+
+    /** The production policy shape: short 1800, long 8000, arm at
+     * 2000 ms of in-band speech, ceiling 0.085. */
+    private fun stopPolicy(
+        silenceStopMs: Long = 1800,
+        dictationStopMs: Long = 8000,
+        dictationArmMs: Long = 2000,
+    ) = SilenceStop(silenceStopMs, dictationStopMs, dictationArmMs, maxSpeechRms = 0.085f)
+
+    private val speechLevels = listOf(0.03f, 0.05f, 0.025f, 0.04f) // all in band
+
+    /** Feeds [chunks] in-band speech chunks from [t0], stepping
+     * 20 ms; returns the clock after the last chunk. */
+    private fun speak(stop: SilenceStop, t0: Long, chunks: Long): Long {
+        var t = t0
+        var i = 0
+        repeat(chunks.toInt()) {
+            assertEquals(SilenceStop.Signal.NONE, stop.onChunk(t, speechLevels[i % speechLevels.size], 0.016f))
+            i++
+            t += 20
+        }
+        return t
+    }
+
+    /** Feeds silence from [t0], stepping 20 ms, for at most [ms].
+     * Returns the clock of the first STOP, or null when the run
+     * stayed under the budget the whole way. */
+    private fun runSilence(stop: SilenceStop, t0: Long, ms: Long): Long? {
+        var t = t0
+        while (t < t0 + ms) {
+            if (stop.onChunk(t, 0.002f, 0.016f) == SilenceStop.Signal.STOP) return t
+            t += 20
+        }
+        return null
+    }
+
     @Test
     fun `confirmed recording stops after the silence budget`() {
-        val stop = SilenceStop(silenceStopMs = 1800)
+        val stop = stopPolicy()
         val speechRms = 0.016f
         // Speech confirmed at t=0; the tracker is primed there.
         stop.markSpeech(0)
-        var t = 0L
-        // Keep talking for a second.
-        while (t < 1000) {
-            assertFalse(stop.shouldStop(t, 0.08f, speechRms))
-            t += 20
-        }
+        // Keep talking for a second (still under the dictation arm:
+        // 50 chunks x 20 ms = 1000 ms of evidence).
+        val t = speak(stop, 0, 50)
+        assertEquals(1000, t)
+        assertEquals(1800L, stop.budgetMs())
         // Then silence: not before the budget, exactly at it.
-        var stopped = false
-        while (t < 2900) {
-            stopped = stop.shouldStop(t, 0.002f, speechRms)
-            if (stopped) break
-            t += 20
-        }
-        assertTrue(stopped)
-        assertEquals(2780, t) // last speech chunk at 980 + 1800
+        val stoppedAt = runSilence(stop, t, 2000)
+            ?: throw AssertionError("never stopped")
+        assertEquals(980 + 1800, stoppedAt) // last speech chunk at 980
     }
 
     @Test
     fun `speech resumes reset the silence budget`() {
-        val stop = SilenceStop(silenceStopMs = 1800)
+        val stop = stopPolicy()
         stop.markSpeech(0)
-        var t = 0L
-        while (t < 1000) { stop.shouldStop(t, 0.08f, 0.016f); t += 20 }
-        while (t < 2600) { stop.shouldStop(t, 0.002f, 0.016f); t += 20 }
+        val t = speak(stop, 0, 50)
+        // Silence up to 2600 absolute: 1620 ms since speech, under 1800.
+        assertNull(runSilence(stop, t, 1600))
         // New speech at 2600: budget restarts.
-        assertFalse(stop.shouldStop(2600, 0.09f, 0.016f))
+        assertEquals(SilenceStop.Signal.NONE, stop.onChunk(2600, 0.08f, 0.016f))
+        val t2 = speak(stop, 2600, 10)
+        val stoppedAt = runSilence(stop, t2, 3000)
+            ?: throw AssertionError("never stopped")
+        assertEquals(2780 + 1800, stoppedAt) // last chunk at 2780
+    }
+
+    @Test
+    fun `three second pause in a dictation take does not stop it`() {
+        // The failure this whole change exists for: a confirmed take
+        // with real speech behind it must survive natural pauses far
+        // longer than the short budget, while the wrist stays raised.
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 125) // 2500 ms of in-band evidence
+        assertTrue(stop.dictationArmed)
+        assertEquals(8000L, stop.budgetMs())
+        // 3 s of silence: well past the short budget, inside the long.
+        assertNull(runSilence(stop, t, 3000))
+        // Speech again: the take is still alive.
+        assertEquals(SilenceStop.Signal.NONE, stop.onChunk(t + 3000, 0.04f, 0.016f))
+    }
+
+    @Test
+    fun `a false confirm with tiny speech still stops at the short budget`() {
+        // A take with almost no speech evidence must not record for
+        // minutes, even with the wrist held up the whole time. 400 ms
+        // of speech never reaches the dictation arm, so the short
+        // budget still ends it.
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 20) // 400 ms
+        assertFalse(stop.dictationArmed)
+        assertEquals(1800L, stop.budgetMs())
+        val stoppedAt = runSilence(stop, t, 3000)
+            ?: throw AssertionError("never stopped")
+        assertEquals(380 + 1800, stoppedAt)
+    }
+
+    @Test
+    fun `graduation needs the full speech evidence`() {
+        // 1980 ms: one chunk short of the arm, so a 3 s pause stops on
+        // the short budget.
+        val short = stopPolicy()
+        short.markSpeech(0)
+        val tShort = speak(short, 0, 99)
+        assertFalse(short.dictationArmed)
+        assertEquals(1960L + 1800L, runSilence(short, tShort, 3000))
+        // 2000 ms: armed, the same pause survives.
+        val long = stopPolicy()
+        long.markSpeech(0)
+        val tLong = speak(long, 0, 100)
+        assertTrue(long.dictationArmed)
+        assertNull(runSilence(long, tLong, 3000))
+    }
+
+    @Test
+    fun `the wrist lowering ends a dictation take on the short budget`() {
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 125)
+        // Wrist still up: 1 s of silence is nothing against 8 s.
+        assertNull(runSilence(stop, t, 1000))
+        // Wrist lowers: the short budget applies to the silence that
+        // has already run, so the take ends at 1800 ms since speech.
+        stop.setWristLowered(true)
+        assertEquals(1800L, stop.budgetMs())
+        val stoppedAt = runSilence(stop, t + 1000, 3000)
+            ?: throw AssertionError("never stopped")
+        assertEquals(2480 + 1800, stoppedAt)
+    }
+
+    @Test
+    fun `re-raising before the short budget elapses returns to the long budget`() {
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 125)
+        assertNull(runSilence(stop, t, 800))
+        stop.setWristLowered(true)
+        // 1400 ms of silence under the lowered short budget: still alive.
+        assertNull(runSilence(stop, t + 800, 600))
+        // Wrist back up (a raise completed mid-take): long budget again.
+        stop.setWristLowered(false)
+        assertEquals(8000L, stop.budgetMs())
+        assertNull(runSilence(stop, t + 1400, 1400))
+    }
+
+    @Test
+    fun `above ceiling chunks do not reset the silence budget`() {
+        // Transients (haptic buzz, arm noise at 0.099) are not speech
+        // per the v17 evidence band; they must not push the stop
+        // horizon out. The take is armed with the wrist up, so the
+        // long budget runs: the stop must land exactly 8 s after the
+        // last in-band speech chunk, proving the buzz bought nothing.
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 125)
+        assertNull(runSilence(stop, t, 1200)) // 1220 ms of silence so far
+        // A buzz at 1220 ms of silence does not restart the budget.
+        assertEquals(SilenceStop.Signal.NONE, stop.onChunk(t + 1200, 0.099f, 0.016f))
+        val stoppedAt = runSilence(stop, t + 1220, 9000)
+            ?: throw AssertionError("never stopped")
+        // Stop at lastInBandSpeech + 8000, NOT at buzzTime + 8000
+        // (which would be 3700 + 8000 = 11700 if the buzz had counted).
+        assertEquals(2480 + 8000, stoppedAt)
+    }
+
+    @Test
+    fun `in-band speech resets the budget after transients`() {
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 125)
+        assertNull(runSilence(stop, t, 1200))
+        // A real in-band chunk IS speech: the budget restarts from it.
+        assertEquals(SilenceStop.Signal.NONE, stop.onChunk(t + 1200, 0.04f, 0.016f))
+        // Only 1800 ms from the new speech chunk can stop the take.
+        assertNull(runSilence(stop, t + 1220, 1200))
+    }
+
+    @Test
+    fun `the warning fires once per silence run before the long stop`() {
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 125) // last chunk at 2480
+        // Walk into the pause: WARN exactly once, at budget minus the
+        // 1200 ms lead, then STOP at the budget.
+        var warnAt = -1L
+        var stopAt = -1L
+        var cur = t
+        while (cur < t + 9000) {
+            when (stop.onChunk(cur, 0.002f, 0.016f)) {
+                SilenceStop.Signal.WARN -> if (warnAt < 0) warnAt = cur
+                SilenceStop.Signal.STOP -> { stopAt = cur; break }
+                SilenceStop.Signal.NONE -> Unit
+            }
+            cur += 20
+        }
+        // warn when cur - 2480 >= 8000 - 1200; stop when cur - 2480 >= 8000.
+        assertEquals(2480 + 6800, warnAt)
+        assertEquals(2480 + 8000, stopAt)
+        // Speech resets the run; the next pause warns again.
+        val t2 = speak(stop, stopAt + 20, 15) // 300 ms
+        var warnedAgain = false
+        var stopAt2 = -1L
+        cur = t2
+        while (cur < t2 + 9000) {
+            when (stop.onChunk(cur, 0.002f, 0.016f)) {
+                SilenceStop.Signal.WARN -> warnedAgain = true
+                SilenceStop.Signal.STOP -> { stopAt2 = cur; break }
+                SilenceStop.Signal.NONE -> Unit
+            }
+            cur += 20
+        }
+        assertTrue(warnedAgain)
+        assertTrue(stopAt2 >= 0)
+    }
+
+    @Test
+    fun `the short budgets never warn`() {
+        // A false confirm dies too fast for a warning to help.
+        val stop = stopPolicy()
+        stop.markSpeech(0)
+        val t = speak(stop, 0, 20)
         var stopped = false
-        while (t <= 4600) {
-            stopped = stop.shouldStop(t, 0.002f, 0.016f)
-            if (stopped) break
-            t += 20
+        var cur = t
+        while (cur < t + 3000) {
+            val signal = stop.onChunk(cur, 0.002f, 0.016f)
+            if (signal == SilenceStop.Signal.STOP) { stopped = true; break }
+            assertEquals(SilenceStop.Signal.NONE, signal) // no WARN before it
+            cur += 20
         }
         assertTrue(stopped)
-        assertEquals(4400, t) // 2600 + 1800
     }
 
     @Test
@@ -231,6 +426,8 @@ class VoiceGateTest {
         assertTrue(TuningPrefs.DEFAULTS.speechSwingRatio in 1.2f..4.0f)
         assertTrue(TuningPrefs.DEFAULTS.listeningWindowMs in 1500L..6000L)
         assertTrue(TuningPrefs.DEFAULTS.silenceStopMs in 800L..4000L)
+        assertTrue(TuningPrefs.DEFAULTS.dictationStopMs in 4000L..20000L)
+        assertTrue(TuningPrefs.DEFAULTS.dictationArmMs in 500L..5000L)
         assertTrue(TuningPrefs.DEFAULTS.prespeechBufferMs in 1000L..3000L)
     }
 }

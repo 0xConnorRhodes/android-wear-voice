@@ -272,6 +272,11 @@ class RaiseToTalkService : Service() {
                 ),
             )
             Diagnostics.persistWindow(this, "blocked", "blocked:${decision.gateReason}", emptyMap())
+            if (decision.gateReason == "recording") {
+                // A raise completed while a recording runs: the wrist
+                // came back up mid-take, restoring the long budget.
+                session?.onWristRaised()
+            }
         } else if (decision.raiseWithoutDown) {
             // A raise completed but this detector never saw the wrist
             // lowered: service start or a tuning reload with the arm
@@ -288,6 +293,9 @@ class RaiseToTalkService : Service() {
             )
         } else if (decision.lowered) {
             Diagnostics.event(this, "lowered", mapOf("gz" to row.gzNorm))
+            // A take in flight ends on the short budget once the
+            // wrist drops, so lowering the arm finishes the dictation.
+            session?.onWristLowered()
         }
     }
 
@@ -634,6 +642,20 @@ class RaiseToTalkService : Service() {
             requestStop(block)
         }
 
+        /** The active take's silence policy, null outside recording. */
+        @Volatile
+        private var silencePolicy: SilenceStop? = null
+
+        /** Wrist lowered mid-take (detector path): flips the budget. */
+        fun onWristLowered() {
+            silencePolicy?.setWristLowered(true)
+        }
+
+        /** A raise completed while recording, so the wrist is back up. */
+        fun onWristRaised() {
+            silencePolicy?.setWristLowered(false)
+        }
+
         private fun joinSelf() {
             // Called from another (main) thread; wait for the loop to
             // finish so the mic is released before the caller starts
@@ -695,7 +717,13 @@ class RaiseToTalkService : Service() {
                 maxSpeechRms = tuning.speechCeilingRms,
                 swingRatio = tuning.speechSwingRatio,
             )
-            val silence = SilenceStop(tuning.silenceStopMs)
+            val silence = SilenceStop(
+                tuning.silenceStopMs,
+                tuning.dictationStopMs,
+                tuning.dictationArmMs,
+                maxSpeechRms = tuning.speechCeilingRms,
+ )
+            silencePolicy = silence
 
             try {
                 rec.startRecording()
@@ -719,6 +747,7 @@ class RaiseToTalkService : Service() {
             var clipFile: File? = null
             var recordedAt = 0L
             var recordedMs = 0L
+            var dictationLogged = false
             val t0 = System.currentTimeMillis()
 
             try {
@@ -847,7 +876,28 @@ class RaiseToTalkService : Service() {
                         SessionPhase.RECORDING -> {
                             writer?.append(buf, n)
                             recordedMs += 20
-                            val silenceHit = silence.shouldStop(now, rms, tuning.speechRms)
+                            val signal = silence.onChunk(now, rms, tuning.speechRms, chunkMs = 20)
+                            if (signal == SilenceStop.Signal.WARN) {
+                                // One short pulse ahead of an impending
+                                // silence stop; speech resets the run and
+                                // the warning can fire again next run.
+                                Haptics.silenceWarning(this@RaiseToTalkService)
+                                Diagnostics.event(
+                                    this@RaiseToTalkService, "silence_warn",
+                                    mapOf("budget_ms" to silence.budgetMs()),
+                                )
+                            }
+                            if (silence.dictationArmed && !dictationLogged) {
+                                dictationLogged = true
+                                Diagnostics.event(
+                                    this@RaiseToTalkService, "dictation_armed",
+                                    mapOf(
+                                        "speech_ms" to silence.totalSpeechMs,
+                                        "budget_ms" to silence.budgetMs(),
+                                    ),
+                                )
+                            }
+                            val silenceHit = signal == SilenceStop.Signal.STOP
                             val capHit = recordedMs >= MAX_RECORD_MS
                             if (silenceHit || capHit || stopRequested) {
                                 if (discardRequested) {
@@ -875,7 +925,13 @@ class RaiseToTalkService : Service() {
                                 writer?.finalizeClip()
                                 Diagnostics.event(
                                     this@RaiseToTalkService, "auto_stop",
-                                    mapOf("reason" to reason, "clip" to clipId, "ms" to recordedMs),
+                                    mapOf(
+                                        "reason" to reason,
+                                        "clip" to clipId,
+                                        "ms" to recordedMs,
+                                        "budget_ms" to silence.budgetMs(),
+                                        "speech_ms" to silence.totalSpeechMs,
+                                    ),
                                 )
                                 // Existing end cue.
                                 Haptics.recordingStopped(this@RaiseToTalkService)
