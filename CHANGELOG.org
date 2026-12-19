@@ -1,6 +1,6 @@
 #+title: wear_voice android app changelog
 
-* E2E-labeled uploads: the e2e_test_mode marker (phone parity)
+* E2E-labeled uploads: the e2e_test_mode marker (phone parity) (v19)
 
 <2026-12-19 Sat>
 
