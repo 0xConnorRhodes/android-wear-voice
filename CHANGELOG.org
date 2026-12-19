@@ -1,6 +1,21 @@
 #+title: wear_voice android app changelog
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
+
+* Settings import for the upload server
+
+First setup no longer means typing the server URL and token by hand.
+The server editor gains an Import settings file row: pick a settings
+bundle file from the synced folder (or open one straight from the
+folder browser, which routes into the app as a VIEW intent), see the
+import result, check the values, and Save writes them through the
+same prefs the editor always used. Values are never displayed in the
+import flow itself. A bundle addressed to another app is refused by
+name, a malformed file shows the raw parse error, and unknown fields
+are reported as unused rather than silently dropped. The bundle
+format is generic across apps: JSON with the app id, a format
+version, and simple scalar fields keyed by stable names.
+
 * Raise the wrist to talk (v13)
 
 Raise-to-talk: lifting the wrist starts listening for a command, no
