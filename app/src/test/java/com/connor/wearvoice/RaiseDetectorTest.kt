@@ -125,7 +125,7 @@ class RaiseDetectorTest {
     }
 
     @Test
-    fun `screen interactive gate blocks and reports the reason`() {
+    fun `screen interactive still arms, recall first`() {
         val d = RaiseDetector(tuning)
         var t = 0L
         while (t < 3000) {
@@ -135,10 +135,7 @@ class RaiseDetectorTest {
         var blocked = false
         while (t < 4000) {
             val dec = d.onSample(sample(t, 0.7f, screen = true))
-            if (dec.blocked) {
-                blocked = true
-                assertEquals("screen_interactive", dec.gateReason)
-            }
+            if (dec.arm) blocked = true
             t += 60
         }
         assertTrue(blocked)

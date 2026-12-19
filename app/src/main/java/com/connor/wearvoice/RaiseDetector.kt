@@ -133,7 +133,6 @@ class RaiseDetector(private val tuning: TuningPrefs.Tuning) {
         val reason = when {
             !s.onBody -> "offbody"
             s.recording -> "recording"
-            s.screenInteractive -> "screen_interactive"
             s.dndBlocked -> "dnd"
             !s.micAvailable -> "mic_unavailable"
             else -> ""

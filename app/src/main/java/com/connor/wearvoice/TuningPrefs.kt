@@ -50,9 +50,9 @@ object TuningPrefs {
     /** Defaults, also the reset target. */
     val DEFAULTS = Tuning(
         raiseThreshold = 0.45f,
-        lowerThreshold = 0.15f,
-        raiseHoldMs = 400L,
-        minDownMs = 1500L,
+        lowerThreshold = 0.30f,
+        raiseHoldMs = 200L,
+        minDownMs = 500L,
         listeningWindowMs = 3000L,
         speechRms = 0.016f,
         silenceStopMs = 1800L,

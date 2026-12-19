@@ -1,5 +1,16 @@
 #+title: wear_voice android app changelog
 
+* Raise arms with the screen on (v15)
+
+Raise-to-talk no longer refuses to arm while the screen is
+interactive. Tilt-to-wake wakes the screen on the raise itself, so
+that gate blocked exactly the raises it should have caught, and
+repeated raises after a recording stayed blocked while the screen
+was on. Recall first: every raise may arm. Re-arm defaults also
+relax: the wrist counts as lowered below tilt 0.30 held for 500 ms
+(was 0.15 for 1500 ms), and the raise hold is 200 ms (was 400 ms),
+so quick repeated raises re-arm instead of generating no event.
+
 User-facing changes to the wear_voice Wear OS app. Newest first.
 
 * Settings import for the upload server (v14)

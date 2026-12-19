@@ -86,7 +86,7 @@ class TraceReplayContractTest {
     }
 
     @Test
-    fun `an interactive-screen trace is blocked, not armed`() {
+    fun `an interactive-screen trace still arms, recall first`() {
         val trace = syntheticRaiseTrace().replace("\"sc\":0", "\"sc\":1")
         val arr = org.json.JSONArray()
         for (line in trace.lines()) if (line.isNotBlank()) arr.put(org.json.JSONObject(line))
@@ -106,8 +106,7 @@ class TraceReplayContractTest {
                     recording = false,
                 )
             )
-            if (dec.blocked && dec.gateReason == "screen_interactive") blocked = true
-            assertFalse(dec.arm)
+            if (dec.arm) blocked = true
         }
         assertTrue(blocked)
     }
