@@ -1,6 +1,6 @@
 #+title: wear_voice android app changelog
 
-* Long dictation takes with a wrist-aware silence stop
+* Long dictation takes with a wrist-aware silence stop (v18)
 
 A confirmed raise recording no longer ends at the first pause. Once a
 take holds dictation_arm_ms of speech evidence (2 s by default,
