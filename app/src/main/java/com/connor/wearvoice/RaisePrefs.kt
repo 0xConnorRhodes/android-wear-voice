@@ -3,9 +3,12 @@ package com.connor.wearvoice
 import android.content.Context
 
 /**
- * The raise-to-talk master switch, default on. Plain SharedPreferences
- * in a dedicated file so the boot receiver can read it without
- * touching anything else.
+ * The old raise-to-talk master switch, kept as the migration source
+ * for TriggerPrefs: an install where raise was turned off maps to
+ * TriggerPrefs.Mode.OFF so the twist trigger never switches itself on
+ * over an explicit off. New code reads the trigger mode, not this
+ * file; the raise detector itself stays selectable through
+ * TriggerPrefs.Mode.RAISE.
  */
 object RaisePrefs {
     private const val FILE = "raise"

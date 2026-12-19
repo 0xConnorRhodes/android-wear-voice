@@ -14,6 +14,16 @@ Settings and stored app-privately; nothing is baked into the build.
   assist trigger when the app is the selected digital assistant)
   starts recording OGG/Opus audio right away. The 10-minute cap stops
   and sends automatically.
+- A wrist twist is the default trigger: one twist starts recording,
+  a second twist stops and sends. The detector runs in the same
+  foreground service and looks for a fast rotation about the forearm
+  axis (the gravity vector sweeping through the plane perpendicular
+  to it), 60 degrees or more within 600 ms, then a settle, with a
+  refractory window so one twist cannot fire twice. A take with no
+  speech in it is discarded instead of uploaded. The older
+  raise-to-talk detector stays selectable in Settings under
+  Trigger (twist / raise / off); twist ships as the default and only
+  one mode listens at a time.
 - A tap stops recording, hands the clip to a WorkManager queue, and
   finishes the activity at once: the watch face comes back with no
   crown press. Clips queue app-privately (`files/pending/<uuid>.ogg`)

@@ -8,6 +8,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Captured-trace regression contract: a JSONL window (the exact format
@@ -142,6 +144,114 @@ class TraceReplayContractTest {
         // The captured window holds the wrist still below the raise
         // threshold the whole time: no arm, no block, ever.
         assertTrue(true) // reaching here without throwing is the shape
+    }
+
+    /**
+     * Twist replay contract: a window file in the persisted format
+     * (header + rows, now carrying the gyro vector) parses through
+     * Diagnostics.parseWindow, the exact path the on-device replay
+     * hook uses, and drives the TWIST detector to exactly one toggle.
+     */
+    @Test
+    fun `a twist window drives the twist detector to one toggle`() {
+        val f = File.createTempFile("twist", ".jsonl")
+        try {
+            val rows = StringBuilder()
+            var t = 0L
+            // Settle baseline.
+            while (t < 500) {
+                rows.append(row(t, gz = -1.0, gy = 0.02, wx = 0.0, wy = 0.0, wz = 0.0))
+                t += 20
+            }
+            // One 100 degree stroke about x in 250 ms, gravity
+            // sweeping the y-z plane with it.
+            val peak = 7.0
+            val total = peak * 0.25
+            var elapsed = 0L
+            while (elapsed < 250) {
+                val frac = elapsed / 250.0
+                val face = total * frac
+                rows.append(
+                    row(
+                        t, gz = -cos(face), gy = 0.02 + sin(face),
+                        wx = peak, wy = 0.0, wz = 0.0,
+                    )
+                )
+                elapsed += 20
+                t += 20
+            }
+            // Settle past the hold.
+            while (t < 1300) {
+                rows.append(row(t, gz = -cos(total), gy = 0.02 + sin(total), wx = 0.0, wy = 0.0, wz = 0.0))
+                t += 20
+            }
+            f.writeText(
+                """{"type":"window","label":"triggered","event":"twist:start"}
+""" + rows
+            )
+            val (_, parsed) = Diagnostics.parseWindow(f)
+            val det = TwistDetector(TuningPrefs.DEFAULTS)
+            var toggles = 0
+            for (r in parsed) {
+                // Rebuild the full gravity vector exactly the way the
+                // on-device replay path synthesizes it from a row's
+                // gzNorm: lateral component from the unit norm.
+                val gzN = r.gzNorm
+                val d = det.onSample(
+                    TwistSample(
+                        tMs = r.tMs,
+                        wx = r.wx, wy = r.wy, wz = r.wz,
+                        gravX = 0f,
+                        gravY = kotlin.math.sqrt((1f - gzN * gzN).coerceAtLeast(0f)) * 9.81f,
+                        gravZ = gzN * 9.81f,
+                        onBody = r.onBody,
+                        micAvailable = true,
+                        recording = false,
+                    )
+                )
+                if (d.toggle) toggles++
+            }
+            assertEquals(1, toggles)
+        } finally {
+            f.delete()
+        }
+    }
+
+    private fun row(t: Long, gz: Double, gy: Double, wx: Double, wy: Double, wz: Double): String =
+        """{"t":$t,"gz":${"%.3f".format(gz)},"gy":$gy,"ob":1,"sc":0,"wx":$wx,"wy":$wy,"wz":$wz}""" + "\n"
+
+    /**
+     * The raise legacy contract in twist mode: a raise-shaped trace
+     * WITHOUT a gyro vector (rows captured by older builds) must never
+     * toggle the twist detector. A magnitude-only row has no axis, so
+     * it cannot look like a twist to the new detector.
+     */
+    @Test
+    fun `a legacy raise trace without gyro vector never toggles twist`() {
+        val det = TwistDetector(TuningPrefs.DEFAULTS)
+        var toggles = 0
+        for (line in syntheticRaiseTrace().lines()) {
+            if (line.isBlank()) continue
+            val o = org.json.JSONObject(line)
+            val gzNorm = o.getDouble("gz").toFloat()
+            val d = det.onSample(
+                TwistSample(
+                    tMs = o.getLong("t"),
+                    wx = 0f, wy = 0f, wz = 0f, // legacy rows: no vector
+                    gravX = 0f,
+                    gravY = kotlin.math.sqrt(
+                        (9.81f * 9.81f - gzNorm * gzNorm * 9.81f * 9.81f
+                            ).coerceAtLeast(0f)
+                    ),
+                    gravZ = gzNorm * 9.81f,
+                    onBody = o.optInt("ob", 1) == 1,
+                    micAvailable = true,
+                    recording = false,
+                )
+            )
+            if (d.toggle) toggles++
+        }
+        assertEquals(0, toggles)
     }
 
     @Test

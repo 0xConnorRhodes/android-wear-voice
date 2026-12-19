@@ -94,6 +94,17 @@ open class MainActivity : ComponentActivity() {
         var recordingNow = false
             private set
 
+        /**
+         * Stop-and-send hook for an activity-owned recording, invoked
+         * when the twist toggle fires while this activity owns the
+         * take. It runs the same path as the 10 minute cap: end cue,
+         * queue, exit. Null while no activity is around to own a
+         * recording (the service teardown then covers it).
+         */
+        @Volatile
+        var stopFromTrigger: (() -> Unit)? = null
+            private set
+
         /** Test-only: this flag is process-global state and a failed
          * test must not leak it into the next test's sandbox. */
         internal fun testingResetRecordingFlag() {
@@ -136,6 +147,16 @@ open class MainActivity : ComponentActivity() {
             return
         }
         setContent { WearVoiceScreen(activity = this) }
+        stopFromTrigger = {
+            // Twist stop for a manual take: the same behavior as the
+            // 10 minute cap, plus the end cue the tap path plays.
+            Haptics.recordingStopped(this)
+            try {
+                stopAndSend()
+            } catch (_: Exception) {
+            }
+            finish()
+        }
     }
 
     private val notificationLauncher = registerForActivityResult(
@@ -190,6 +211,7 @@ open class MainActivity : ComponentActivity() {
         currentClipId?.let { ClipStore.recordedAtFile(this, it).delete() }
         currentClipId = null
         currentFile = null
+        stopFromTrigger = null
         super.onDestroy()
     }
 
@@ -345,7 +367,12 @@ private fun WearVoiceScreen(activity: MainActivity) {
     var serverBaseUrl by remember { mutableStateOf(ServerPrefs.savedBaseUrl(context)) }
     var startPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.START)) }
     var endPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.END)) }
-    var raiseEnabled by remember { mutableStateOf(RaisePrefs.enabled(context)) }
+    var triggerMode by remember { mutableStateOf(TriggerPrefs.mode(context)) }
+    fun cycleTriggerMode(): TriggerPrefs.Mode = when (triggerMode) {
+        TriggerPrefs.Mode.TWIST -> TriggerPrefs.Mode.RAISE
+        TriggerPrefs.Mode.RAISE -> TriggerPrefs.Mode.OFF
+        TriggerPrefs.Mode.OFF -> TriggerPrefs.Mode.TWIST
+    }
     // Hold-to-confirm fill state (Recording screen only).
     var pressOffset by remember { mutableStateOf(Offset.Zero) }
     var pressStartMs by remember { mutableStateOf(0L) }
@@ -539,18 +566,17 @@ private fun WearVoiceScreen(activity: MainActivity) {
                     serverBaseUrl = serverBaseUrl,
                     startPattern = startPattern,
                     endPattern = endPattern,
-                    raiseEnabled = raiseEnabled,
+                    triggerMode = triggerMode,
                     interactive = !settingsAwaitRelease,
-                    onToggleRaise = {
-                        raiseEnabled = !raiseEnabled
-                        RaisePrefs.setEnabled(context, raiseEnabled)
-                        if (raiseEnabled) {
-                            RaiseToTalkService.ensureRunning(context, reason = "settings")
-                        } else {
-                            context.startService(
+                    onCycleTrigger = {
+                        triggerMode = cycleTriggerMode()
+                        TriggerPrefs.setMode(context, triggerMode)
+                        when (triggerMode) {
+                            TriggerPrefs.Mode.OFF -> context.startService(
                                 Intent(context, RaiseToTalkService::class.java)
                                     .setAction(RaiseToTalkService.ACTION_STOP_SERVICE)
                             )
+                            else -> RaiseToTalkService.ensureRunning(context, reason = "settings")
                         }
                     },
                     onOpenServer = { state = UiState.ServerEditor },

@@ -46,6 +46,36 @@ object TuningPrefs {
         val dictationArmMs: Long,
         /** Pre-speech ring buffer kept in memory at arm time. */
         val prespeechBufferMs: Long,
+        /** Twist trigger: angular speed (rad/s) that may open a
+         * candidate stroke. */
+        val twistStartGyro: Float = 3.0f,
+        /** Speed the stroke must keep while its angle accumulates.
+         * Reversals pass through this floor and abort the candidate. */
+        val twistKeepGyro: Float = 1.5f,
+        /** Max |axis . gravity| for the stroke axis: a twist turns
+         * about the horizontal forearm axis, walking about the
+         * vertical. */
+        val twistAxisMaxDot: Float = 0.35f,
+        /** Min axis consistency (axis . current gyro direction) for
+         * the angle to keep accumulating. */
+        val twistAxisKeepDot: Float = 0.5f,
+        /** Integrated rotation that completes a twist (degrees). */
+        val twistAngleDeg: Float = 60f,
+        /** The stroke must reach the angle within this window. */
+        val twistWindowMs: Long = 600L,
+        /** Speed under which the motion counts as settled. */
+        val twistSettleGyro: Float = 0.8f,
+        /** How long the settle speed must hold before the twist fires. */
+        val twistSettleHoldMs: Long = 150L,
+        /** Settle fallback: fire anyway this long after the angle
+         * threshold, settled or not. */
+        val twistSettleDeadlineMs: Long = 1000L,
+        /** Dead time after a toggle: the return half of the same
+         * motion cannot fire again. */
+        val twistRefractoryMs: Long = 2000L,
+        /** In-band speech a twist take needs before a stop sends it
+         * instead of discarding noise. */
+        val twistMinSpeechMs: Long = 250L,
     )
 
     private const val FILE = "tuning"
@@ -62,6 +92,17 @@ object TuningPrefs {
     const val KEY_DICTATION_STOP_MS = "dictation_stop_ms"
     const val KEY_DICTATION_ARM_MS = "dictation_arm_ms"
     const val KEY_PRESPEECH_BUFFER_MS = "prespeech_buffer_ms"
+    const val KEY_TWIST_START_GYRO = "twist_start_gyro"
+    const val KEY_TWIST_KEEP_GYRO = "twist_keep_gyro"
+    const val KEY_TWIST_AXIS_MAX_DOT = "twist_axis_max_dot"
+    const val KEY_TWIST_AXIS_KEEP_DOT = "twist_axis_keep_dot"
+    const val KEY_TWIST_ANGLE_DEG = "twist_angle_deg"
+    const val KEY_TWIST_WINDOW_MS = "twist_window_ms"
+    const val KEY_TWIST_SETTLE_GYRO = "twist_settle_gyro"
+    const val KEY_TWIST_SETTLE_HOLD_MS = "twist_settle_hold_ms"
+    const val KEY_TWIST_SETTLE_DEADLINE_MS = "twist_settle_deadline_ms"
+    const val KEY_TWIST_REFRACTORY_MS = "twist_refractory_ms"
+    const val KEY_TWIST_MIN_SPEECH_MS = "twist_min_speech_ms"
 
     /** Defaults, also the reset target. */
     val DEFAULTS = Tuning(
@@ -95,6 +136,17 @@ object TuningPrefs {
             dictationStopMs = p.getLong(KEY_DICTATION_STOP_MS, d.dictationStopMs),
             dictationArmMs = p.getLong(KEY_DICTATION_ARM_MS, d.dictationArmMs),
             prespeechBufferMs = p.getLong(KEY_PRESPEECH_BUFFER_MS, d.prespeechBufferMs),
+            twistStartGyro = p.getFloat(KEY_TWIST_START_GYRO, d.twistStartGyro),
+            twistKeepGyro = p.getFloat(KEY_TWIST_KEEP_GYRO, d.twistKeepGyro),
+            twistAxisMaxDot = p.getFloat(KEY_TWIST_AXIS_MAX_DOT, d.twistAxisMaxDot),
+            twistAxisKeepDot = p.getFloat(KEY_TWIST_AXIS_KEEP_DOT, d.twistAxisKeepDot),
+            twistAngleDeg = p.getFloat(KEY_TWIST_ANGLE_DEG, d.twistAngleDeg),
+            twistWindowMs = p.getLong(KEY_TWIST_WINDOW_MS, d.twistWindowMs),
+            twistSettleGyro = p.getFloat(KEY_TWIST_SETTLE_GYRO, d.twistSettleGyro),
+            twistSettleHoldMs = p.getLong(KEY_TWIST_SETTLE_HOLD_MS, d.twistSettleHoldMs),
+            twistSettleDeadlineMs = p.getLong(KEY_TWIST_SETTLE_DEADLINE_MS, d.twistSettleDeadlineMs),
+            twistRefractoryMs = p.getLong(KEY_TWIST_REFRACTORY_MS, d.twistRefractoryMs),
+            twistMinSpeechMs = p.getLong(KEY_TWIST_MIN_SPEECH_MS, d.twistMinSpeechMs),
         )
     }
 
@@ -155,6 +207,50 @@ object TuningPrefs {
             KEY_PRESPEECH_BUFFER_MS -> {
                 val v = clampLong(value.toLong(), 1000L, 3000L)
                 p.putLong(KEY_PRESPEECH_BUFFER_MS, v); "${v}ms"
+            }
+            KEY_TWIST_START_GYRO -> {
+                val v = clampFloat(value, 1.5f, 8f)
+                p.putFloat(KEY_TWIST_START_GYRO, v); "$v"
+            }
+            KEY_TWIST_KEEP_GYRO -> {
+                val v = clampFloat(value, 0.5f, 4f)
+                p.putFloat(KEY_TWIST_KEEP_GYRO, v); "$v"
+            }
+            KEY_TWIST_AXIS_MAX_DOT -> {
+                val v = clampFloat(value, 0.1f, 0.7f)
+                p.putFloat(KEY_TWIST_AXIS_MAX_DOT, v); "$v"
+            }
+            KEY_TWIST_AXIS_KEEP_DOT -> {
+                val v = clampFloat(value, 0.2f, 0.9f)
+                p.putFloat(KEY_TWIST_AXIS_KEEP_DOT, v); "$v"
+            }
+            KEY_TWIST_ANGLE_DEG -> {
+                val v = clampFloat(value, 30f, 120f)
+                p.putFloat(KEY_TWIST_ANGLE_DEG, v); "${v}deg"
+            }
+            KEY_TWIST_WINDOW_MS -> {
+                val v = clampLong(value.toLong(), 300L, 1200L)
+                p.putLong(KEY_TWIST_WINDOW_MS, v); "${v}ms"
+            }
+            KEY_TWIST_SETTLE_GYRO -> {
+                val v = clampFloat(value, 0.2f, 2f)
+                p.putFloat(KEY_TWIST_SETTLE_GYRO, v); "$v"
+            }
+            KEY_TWIST_SETTLE_HOLD_MS -> {
+                val v = clampLong(value.toLong(), 50L, 500L)
+                p.putLong(KEY_TWIST_SETTLE_HOLD_MS, v); "${v}ms"
+            }
+            KEY_TWIST_SETTLE_DEADLINE_MS -> {
+                val v = clampLong(value.toLong(), 300L, 3000L)
+                p.putLong(KEY_TWIST_SETTLE_DEADLINE_MS, v); "${v}ms"
+            }
+            KEY_TWIST_REFRACTORY_MS -> {
+                val v = clampLong(value.toLong(), 500L, 5000L)
+                p.putLong(KEY_TWIST_REFRACTORY_MS, v); "${v}ms"
+            }
+            KEY_TWIST_MIN_SPEECH_MS -> {
+                val v = clampLong(value.toLong(), 100L, 2000L)
+                p.putLong(KEY_TWIST_MIN_SPEECH_MS, v); "${v}ms"
             }
             else -> return null
         }

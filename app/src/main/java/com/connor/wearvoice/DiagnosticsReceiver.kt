@@ -27,6 +27,10 @@ import java.io.File
  *   adb shell am broadcast ... -a com.connor.wearvoice.action.MARK_MISSED
  *   -> the explicit missed-trigger marker (same as the Settings row).
  *
+ *   adb shell am broadcast ... -a com.connor.wearvoice.action.SET_TRIGGER
+ *       --es mode twist|raise|off
+ *   -> selects the trigger mode (same write the Settings row makes).
+ *
  * The receiver only tunes detection and copies diagnostics out. It
  * exposes no server config, no clips, and no user content: the export
  * is detector traces and event lines only.
@@ -55,6 +59,31 @@ class DiagnosticsReceiver : BroadcastReceiver() {
                     Diagnostics.event(context, "missed_marker", mapOf("recent_raise" to false))
                     Diagnostics.persistWindow(context, "missed", "marker_no_recent_raise", emptyMap())
                 }
+            }
+            ACTION_SET_TRIGGER -> {
+                // Detection control: select the trigger mode the same
+                // way the settings row does, for scenarios and wear
+                // tuning. No server config, no clips, no user content.
+                val raw = intent.getStringExtra("mode") ?: return
+                val mode = runCatching { TriggerPrefs.Mode.valueOf(raw.uppercase()) }.getOrNull() ?: run {
+                    Diagnostics.event(context, "trigger_set", mapOf("requested" to raw, "applied" to null))
+                    return
+                }
+                TriggerPrefs.setMode(context, mode)
+                try {
+                    when (mode) {
+                        TriggerPrefs.Mode.OFF -> context.startService(
+                            Intent(context, RaiseToTalkService::class.java)
+                                .setAction(RaiseToTalkService.ACTION_STOP_SERVICE)
+                        )
+                        else -> RaiseToTalkService.ensureRunning(context, reason = "adb")
+                    }
+                } catch (e: Exception) {
+                    // A refused background start is fine: the next
+                    // activity launch upgrades the service, which then
+                    // reads the already-persisted mode.
+                }
+                Diagnostics.event(context, "trigger_set", mapOf("mode" to mode.toString()))
             }
         }
     }
@@ -99,5 +128,6 @@ class DiagnosticsReceiver : BroadcastReceiver() {
         const val ACTION_EXPORT = "com.connor.wearvoice.action.EXPORT_DIAGNOSTICS"
         const val ACTION_SET_TUNING = "com.connor.wearvoice.action.SET_TUNING"
         const val ACTION_MARK_MISSED = "com.connor.wearvoice.action.MARK_MISSED"
+        const val ACTION_SET_TRIGGER = "com.connor.wearvoice.action.SET_TRIGGER"
     }
 }

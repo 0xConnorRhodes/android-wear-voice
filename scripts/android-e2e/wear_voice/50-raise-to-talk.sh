@@ -176,9 +176,14 @@ adb_e logcat -c
 # Widen the listening window through the ADB tuning path (this also
 # exercises SET_TUNING): the arm-to-inject gap in this scenario must
 # fit inside one window. No rebuild involved, by design.
+# The trigger mode goes to raise explicitly: twist is the shipped
+# default now, and this scenario exercises the raise detector.
 adb_e shell am broadcast -n "$PKG/.DiagnosticsReceiver" \
     -a com.connor.wearvoice.action.SET_TUNING \
     --es key listening_window_ms --es value 6000 >/dev/null
+adb_e shell am broadcast -n "$PKG/.DiagnosticsReceiver" \
+    -a com.connor.wearvoice.action.SET_TRIGGER \
+    --es mode raise >/dev/null
 adb_e logcat -c
 
 echo "e2e: [1] while-in-use launch upgrades the service to the mic type"
