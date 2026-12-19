@@ -1,5 +1,7 @@
 package com.connor.wearvoice
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +19,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -229,6 +233,33 @@ internal fun ServerEditorScreen(
     val context = LocalContext.current
     var baseUrl by remember { mutableStateOf(initialBaseUrl.orEmpty()) }
     var token by remember { mutableStateOf(initialToken.orEmpty()) }
+    // Settings import: a bundle from the synced folder, one approval
+    // tap, then the fields carry the imported values for Save.
+    var importError by remember { mutableStateOf<String?>(null) }
+    var imported by remember { mutableStateOf(false) }
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            val text = context.contentResolver.openInputStream(uri)
+                ?.bufferedReader()?.use { it.readText() }
+                ?: throw InvalidBundleException("Could not read the selected file.")
+            val bundle = SettingsImport.parse(text)
+            val applied = SettingsImport.apply(bundle, context)
+            if (applied.isEmpty()) throw InvalidBundleException("No fields this app uses.")
+            importError = null
+            imported = true
+            baseUrl = ServerPrefs.savedBaseUrl(context).orEmpty()
+            token = ""
+        } catch (e: WrongAppException) {
+            imported = false
+            importError = e.message
+        } catch (e: Exception) {
+            imported = false
+            importError = e.message ?: e.toString()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -265,6 +296,70 @@ internal fun ServerEditorScreen(
             label = "Token",
             masked = true,
             interactive = interactive,
+        )
+        val shownError = importError
+        if (shownError != null) {
+            Text(
+                text = shownError,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        if (imported) {
+            Text(
+                text = "Imported. Check the values and Save.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SelectedBlue,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+        var testResult by remember { mutableStateOf<String?>(null) }
+        var testing by remember { mutableStateOf(false) }
+        val testScope = rememberCoroutineScope()
+        SettingsRow(
+            label = if (testing) "Testing..." else "Test connection",
+            summary = when {
+                baseUrl.isBlank() || token.isBlank() -> "URL and token required"
+                testResult != null -> (testResult ?: "").take(120)
+                else -> "Reach the upload route with the token"
+            },
+            interactive = interactive && !testing,
+            onClick = {
+                testing = true
+                testScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val result = try {
+                        val conn = java.net.URL(
+                            baseUrl.trim().trimEnd('/') + "/wear/voice"
+                        ).openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 10_000
+                        conn.readTimeout = 15_000
+                        conn.setRequestProperty("x-wear-token", token)
+                        conn.requestMethod = "GET"
+                        val code = conn.responseCode
+                        val verdict = if (code in 200..299) "OK" else "Failed"
+                        "$verdict: HTTP $code"
+                    } catch (e: Exception) {
+                        "Failed: ${e.javaClass.name}: ${e.message}"
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        testResult = result
+                        testing = false
+                    }
+                }
+            },
+        )
+        SettingsRow(
+            label = if (imported) "Import another settings file" else "Import settings file",
+            summary = "From the synced settings folder",
+            interactive = interactive,
+            onClick = {
+                importPicker.launch(
+                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                )
+            },
         )
         val canSave = baseUrl.isNotBlank() && token.isNotBlank()
         // Connection test: a harmless authenticated GET to

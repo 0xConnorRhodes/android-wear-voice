@@ -1,7 +1,6 @@
 #+title: wear_voice android app changelog
 
 User-facing changes to the wear_voice Wear OS app. Newest first.
-
 * Raise the wrist to talk (v13)
 
 Raise-to-talk: lifting the wrist starts listening for a command, no
@@ -34,6 +33,7 @@ labelled sensor traces to Download for pulling over ADB, and a
 "Mark missed trigger" button for a raise that failed to arm. Tuning
 values (raise threshold, listening window, speech sensitivity,
 silence stop) are adjustable over ADB without a new build.
+
 
 * Plain-HTTP servers work, and upload attempts are visible in the device log (v12)
 

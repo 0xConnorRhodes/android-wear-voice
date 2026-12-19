@@ -24,7 +24,7 @@ signing/
 .DS_Store
 Thumbs.db
 
-# Media files (never tracked)
+# Media (never-tracked classes audited by the push gate)
 *.mp4
 *.m4a
 *.mp3
