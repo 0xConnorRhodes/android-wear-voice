@@ -1,4 +1,4 @@
-* Settings import over ADB: the bundle applies from adb shell, gated like the in-app import (v22)
+* Settings import over ADB: the bundle applies from adb shell, gated like the in-app import (v23)
 
 The settings bundle the in-app import takes now also arrives over
 adb, on two explicit-component surfaces built for headless
