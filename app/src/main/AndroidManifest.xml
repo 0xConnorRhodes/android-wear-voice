@@ -70,7 +70,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
-            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
 
     <service
