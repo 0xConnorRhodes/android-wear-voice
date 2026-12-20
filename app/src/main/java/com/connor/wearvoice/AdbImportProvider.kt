@@ -1,5 +1,6 @@
 package com.connor.wearvoice
 
+import android.content.Context
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
@@ -56,7 +57,7 @@ class AdbImportProvider : ContentProvider() {
         val blobText = extras?.getString("blob")
             ?: arg?.takeIf { it.isNotBlank() }
 
-        return when (val gate = AdbImport.gate(true, blobText, AdbImport.approved(requireContext()))) {
+        return when (val gate = AdbImport.gate(true, blobText, AdbImport.approved(getContext()!!))) {
             is AdbImport.Gate.Refused -> {
                 Log.w(AdbImport.TAG, "RESULT REJECTED reason=${gate.reason}")
                 result.putString("result", "rejected")
@@ -75,7 +76,7 @@ class AdbImportProvider : ContentProvider() {
                 // Binder thread: blocking here is fine (the shell command
                 // waits for the probes to finish and prints the result).
                 val (applied, tests) = runBlocking {
-                    AdbImportApplier.applyAndProbe(requireContext(), gate.bundle)
+                    AdbImportApplier.applyAndProbe(getContext()!!, gate.bundle)
                 }
                 for (t in tests) {
                     Log.i(AdbImport.TAG, "TEST ${t.section} ${if (t.ok) "ok" else "fail"}")
