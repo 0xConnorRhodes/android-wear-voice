@@ -38,10 +38,8 @@ class UploadWorker(context: Context, params: WorkerParameters) :
 
     override suspend fun doWork(): Result {
         val clipId = inputData.getString(KEY_CLIP_ID) ?: return Result.failure()
-        // Clips arrive in either container: the MediaRecorder path
-        // writes OGG, the raise-to-talk path writes WAV. A missing
-        // file means the clip was already uploaded and deleted.
-        val file = ClipStore.findClip(applicationContext, clipId) ?: return Result.success()
+        val file = ClipStore.fileFor(applicationContext, clipId)
+        if (!file.isFile) return Result.success() // already uploaded and deleted
 
         // Read the target fresh on every attempt, so saving a server in
         // Settings applies to clips that are already queued. With no
@@ -130,9 +128,8 @@ class UploadWorker(context: Context, params: WorkerParameters) :
          * record-time stamp. No source part: the server defaults
          * source to "watch" for this app. The audio filename and
          * content type derive from the clip's extension (ogg for the
-         * MediaRecorder path, wav for the raise-to-talk PCM path),
-         * so both container types ride the same queue and endpoint.
-         * e2eTest adds the e2e_test marker field (phone parity); an
+         * MediaRecorder path). e2eTest adds the e2e_test marker
+         * field (phone parity); an
          * unmarked body keeps the historic wire format byte-for-byte.
          * Extracted as a pure function so tests can pin the wire
          * format the server shares with the phone app.

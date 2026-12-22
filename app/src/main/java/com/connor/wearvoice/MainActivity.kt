@@ -1,7 +1,6 @@
 package com.connor.wearvoice
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
 import android.os.Build
@@ -60,7 +59,6 @@ internal sealed interface UiState {
     data object SettingsHome : UiState
     data class CueEditor(val cue: CueKind) : UiState
     data object ServerEditor : UiState
-    data object Diagnostics : UiState
 }
 
 /**
@@ -88,30 +86,6 @@ internal fun initialUiState(permissionGranted: Boolean): UiState =
 // this exact recording flow by subclassing; see AssistantServices.kt.
 open class MainActivity : ComponentActivity() {
 
-    companion object {
-        /** True while this activity's recorder is actually running. */
-        @Volatile
-        var recordingNow = false
-            private set
-
-        /**
-         * Stop-and-send hook for an activity-owned recording, invoked
-         * when the twist toggle fires while this activity owns the
-         * take. It runs the same path as the 10 minute cap: end cue,
-         * queue, exit. Null while no activity is around to own a
-         * recording (the service teardown then covers it).
-         */
-        @Volatile
-        var stopFromTrigger: (() -> Unit)? = null
-            private set
-
-        /** Test-only: this flag is process-global state and a failed
-         * test must not leak it into the next test's sandbox. */
-        internal fun testingResetRecordingFlag() {
-            recordingNow = false
-        }
-    }
-
     private var recorder: MediaRecorder? = null
     private var currentClipId: String? = null
     private var currentFile: File? = null
@@ -120,76 +94,7 @@ open class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // The watch screen must not sleep mid-recording.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // A long-press start seconds after a raise that never armed
-        // tags that raise's trace window as a missed trigger. Runs
-        // before anything else touches the recorder so the marker
-        // cannot interfere with the recording this launch is about to
-        // start.
-        Diagnostics.maybeTagMissed(this, source = "activity_launch")
-        // While-in-use moment: start or upgrade the raise service's
-        // foreground type so the microphone becomes usable for the
-        // next raise (boot starts carry sensors-only authority). The
-        // flag is set here, not only in onResume: the service start
-        // dispatched from this launch must already see it when its
-        // onStartCommand runs.
-        RaiseToTalkService.appActivityInForeground = true
-        RaiseToTalkService.ensureRunning(this, reason = "activity")
-        // A raise-recording UI that arrives after its take already
-        // ended (background-activity launch latency) must never open
-        // a second, silent recording the user is not looking at: that
-        // orphan recorder is what kept the detector's recording gate
-        // up for whole wear sessions. Finish; the take the user spoke
-        // was recorded by the service, and the watch face comes back.
-        if (intent.getBooleanExtra("raise_recording", false) &&
-            !RaiseToTalkService.recordingActive
-        ) {
-            finish()
-            return
-        }
         setContent { WearVoiceScreen(activity = this) }
-        stopFromTrigger = {
-            // Twist stop for a manual take: the same behavior as the
-            // 10 minute cap, plus the end cue the tap path plays.
-            Haptics.recordingStopped(this)
-            try {
-                stopAndSend()
-            } catch (_: Exception) {
-            }
-            finish()
-        }
-    }
-
-    private val notificationLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
-
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    /**
-     * Opens Settings. The notification permission is requested here,
-     * on a deliberate surface: prompting at first launch would drop a
-     * system dialog over the very first recording screen, which is
-     * exactly the surface this app refuses to clutter.
-     */
-    fun enterSettingsHook() {
-        requestNotificationPermissionIfNeeded()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        RaiseToTalkService.appActivityInForeground = true
-    }
-
-    override fun onPause() {
-        RaiseToTalkService.appActivityInForeground = false
-        super.onPause()
     }
 
     override fun onDestroy() {
@@ -201,27 +106,11 @@ open class MainActivity : ComponentActivity() {
             it.release()
         }
         recorder = null
-        // The system can destroy the activity mid-recording (task
-        // removed, launcher swipe-away). The recorder dies here, so
-        // the detector's recording input dies with it, and the clip
-        // half-written by this recorder is never enqueued: delete it
-        // with its stamp instead of leaving it in the pending dir.
-        recordingNow = false
-        currentFile?.delete()
-        currentClipId?.let { ClipStore.recordedAtFile(this, it).delete() }
-        currentClipId = null
-        currentFile = null
-        stopFromTrigger = null
         super.onDestroy()
     }
 
     /** Starts the recorder; true when it is actually running. */
     fun startRecording(onError: (String) -> Unit): Boolean {
-        // A raise-originated recording still running when a manual
-        // entry lands is stopped like a tap (its clip already queued);
-        // this blocks until the mic is free so the new recorder owns
-        // it cleanly.
-        RaiseToTalkService.requestStopFromActivity(this)
         val clipId = ClipStore.newClipId()
         val file = ClipStore.fileFor(this, clipId)
         // The clip's record-time stamp: captured once, at the moment
@@ -255,7 +144,6 @@ open class MainActivity : ComponentActivity() {
         recorder = rec
         currentClipId = clipId
         currentFile = file
-        recordingNow = true
         ClipStore.stampRecordedAt(this, clipId, recordedAtMs)
         // Ready cue: the recorder is actually running, so dictation can
         // start without looking. This is the one place
@@ -273,9 +161,8 @@ open class MainActivity : ComponentActivity() {
      * activity right away and leave the upload to WorkManager.
      */
     fun stopAndSend() {
-        val rec = recorder ?: run { recordingNow = false; return }
+        val rec = recorder ?: return
         recorder = null
-        recordingNow = false
         val clipId = currentClipId
         val file = currentFile
         currentClipId = null
@@ -301,9 +188,8 @@ open class MainActivity : ComponentActivity() {
      * recording sacrificed to the settings hold must never be sent.
      */
     fun discardRecording() {
-        val rec = recorder ?: run { recordingNow = false; return }
+        val rec = recorder ?: return
         recorder = null
-        recordingNow = false
         val clipId = currentClipId
         val file = currentFile
         currentClipId = null
@@ -349,30 +235,12 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // the recorder starts; this keeps a tap landing in that gap from
     // finishing the activity with nothing recorded.
     var recorderLive by remember { mutableStateOf(false) }
-    // Attach mode: this activity was launched by the raise flow after
-    // speech was confirmed, and the raise service owns the recorder.
-    // The extra decides this once and for the activity's whole life:
-    // an attach launch never starts its own recording, even if the
-    // service take ends while this screen is still composing (that
-    // race used to leave an invisible activity recorder running, with
-    // the detector blocked as recording until force-stop). The
-    // effects below finish the activity when the service take is
-    // gone, so the UI just reflects the service recording.
-    var raiseAttached by remember {
-        mutableStateOf(activity.intent.getBooleanExtra("raise_recording", false))
-    }
     // Saved haptic patterns and the configured server base URL,
     // mirrored here so the settings summaries refresh after an edit
     // or a reset.
     var serverBaseUrl by remember { mutableStateOf(ServerPrefs.savedBaseUrl(context)) }
     var startPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.START)) }
     var endPattern by remember { mutableStateOf(HapticPrefs.load(context, CueKind.END)) }
-    var triggerMode by remember { mutableStateOf(TriggerPrefs.mode(context)) }
-    fun cycleTriggerMode(): TriggerPrefs.Mode = when (triggerMode) {
-        TriggerPrefs.Mode.TWIST -> TriggerPrefs.Mode.RAISE
-        TriggerPrefs.Mode.RAISE -> TriggerPrefs.Mode.OFF
-        TriggerPrefs.Mode.OFF -> TriggerPrefs.Mode.TWIST
-    }
     // Hold-to-confirm fill state (Recording screen only).
     var pressOffset by remember { mutableStateOf(Offset.Zero) }
     var pressStartMs by remember { mutableStateOf(0L) }
@@ -388,31 +256,14 @@ private fun WearVoiceScreen(activity: MainActivity) {
     fun enterSettings() {
         // Triple cue first, then discard, then show Settings.
         Haptics.settingsEntered(context)
-        if (raiseAttached) {
-            // The recording this UI interrupted belongs to the raise
-            // service: same v8 semantics, discard, never queue.
-            RaiseToTalkService.requestDiscardFromActivity(context)
-            raiseAttached = false
-        } else {
-            activity.discardRecording()
-        }
+        activity.discardRecording()
         recorderLive = false
         holdProgress = 0f
         settingsAwaitRelease = true
         state = UiState.SettingsHome
-        activity.enterSettingsHook()
     }
 
     fun finishRecording(fromTap: Boolean = false) {
-        if (raiseAttached) {
-            // Tap-to-stop for the attached raise recording: the
-            // service plays its own end cue and queues the clip.
-            if (fromTap) RaiseToTalkService.requestStopFromActivity(context)
-            raiseAttached = false
-            recorderLive = false
-            activity.finish()
-            return
-        }
         // Stopped cue (tap only): vibrate first, so the feedback says
         // the tap registered even if the clip then turns out too
         // short to send. The 10-minute cap reaches this through the
@@ -453,32 +304,10 @@ private fun WearVoiceScreen(activity: MainActivity) {
     LaunchedEffect(Unit) {
         if (started) return@LaunchedEffect
         started = true
-        if (raiseAttached) {
-            if (!RaiseToTalkService.recordingActive) {
-                // The service take ended between onCreate and this
-                // first effect: nothing to attach to, nothing to
-                // start. Finish; the watch face comes back.
-                activity.finish()
-            } else {
-                recorderLive = true // gestures control the raise recording
-            }
-        } else if (permissionGranted) {
+        if (permissionGranted) {
             beginRecording()
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    // Attach mode: when the service's recording ends on its own
-    // (silence stop, cap), exit to the watch face like the v8 flow.
-    LaunchedEffect(raiseAttached) {
-        if (!raiseAttached) return@LaunchedEffect
-        while (true) {
-            if (!RaiseToTalkService.recordingActive) {
-                activity.finish()
-                return@LaunchedEffect
-            }
-            delay(200)
         }
     }
 
@@ -540,10 +369,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
     // Settings screens (v8). Reached only via enterSettings(), which
     // has already discarded the recording; Done finishes the activity,
     // so leaving Settings never starts a recording.
-    if (
-        state is UiState.SettingsHome || state is UiState.CueEditor ||
-        state is UiState.ServerEditor || state is UiState.Diagnostics
-    ) {
+    if (state is UiState.SettingsHome || state is UiState.CueEditor || state is UiState.ServerEditor) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -566,22 +392,9 @@ private fun WearVoiceScreen(activity: MainActivity) {
                     serverBaseUrl = serverBaseUrl,
                     startPattern = startPattern,
                     endPattern = endPattern,
-                    triggerMode = triggerMode,
                     interactive = !settingsAwaitRelease,
-                    onCycleTrigger = {
-                        triggerMode = cycleTriggerMode()
-                        TriggerPrefs.setMode(context, triggerMode)
-                        when (triggerMode) {
-                            TriggerPrefs.Mode.OFF -> context.startService(
-                                Intent(context, RaiseToTalkService::class.java)
-                                    .setAction(RaiseToTalkService.ACTION_STOP_SERVICE)
-                            )
-                            else -> RaiseToTalkService.ensureRunning(context, reason = "settings")
-                        }
-                    },
                     onOpenServer = { state = UiState.ServerEditor },
                     onOpenCue = { cue -> state = UiState.CueEditor(cue) },
-                    onOpenDiagnostics = { state = UiState.Diagnostics },
                     onReset = {
                         HapticPrefs.reset(context)
                         startPattern = HapticPrefs.load(context, CueKind.START)
@@ -608,10 +421,6 @@ private fun WearVoiceScreen(activity: MainActivity) {
                         state = UiState.SettingsHome
                     },
                 )
-                UiState.Diagnostics -> DiagnosticsScreen(
-                    interactive = !settingsAwaitRelease,
-                    onBack = { state = UiState.SettingsHome },
-                )
                 else -> Unit
             }
         }
@@ -635,7 +444,7 @@ private fun WearVoiceScreen(activity: MainActivity) {
             Color.DarkGray
         )
         is UiState.Error -> Triple("Problem", s.message, Color.DarkGray)
-        UiState.SettingsHome, is UiState.CueEditor, UiState.ServerEditor, UiState.Diagnostics ->
+        UiState.SettingsHome, is UiState.CueEditor, UiState.ServerEditor ->
             Triple("", "", Color.DarkGray) // Unreachable: handled above.
     }
 

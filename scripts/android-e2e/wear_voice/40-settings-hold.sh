@@ -72,9 +72,8 @@ echo "e2e: short hold left the recording untouched"
 
 # --- 2. Long hold: triple cue, clip discarded, Settings opens. ---
 adb_e shell input swipe "$cx" "$cy" "$cx" "$cy" 3400
-# The v13 settings home carries Raise-to-talk and Diagnostics rows
-# above Server, so the cue rows sit below the fold; scroll them into
-# reach (same discipline as the Done seek below).
+# The cue rows can sit below the fold on the settings home; scroll
+# them into reach (same discipline as the Done seek below).
 for i in $(seq 1 5); do
     if e2e_text_on_screen "Start cue"; then break; fi
     adb_e shell input swipe 192 300 192 80 400

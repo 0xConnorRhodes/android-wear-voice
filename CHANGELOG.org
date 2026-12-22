@@ -1,3 +1,20 @@
+* Gesture triggers removed. Tap to record remains.
+
+The raise to talk trigger and the wrist twist trigger are removed,
+along with the always on monitoring service that listened for them,
+the gesture detectors, the voice gate, their tuning settings, and
+the trigger choice in Settings. No sensor monitoring runs now, so
+nothing uses power listening for a gesture.
+
+Recording still starts with a tap on the complication, the launcher,
+or the assist entry, and a tap still stops and sends. Upload, the
+server settings and their test connection, and settings import in
+the app and over ADB are unchanged. A settings bundle that still
+carries gesture fields has those fields ignored. It is not an error.
+
+The gesture code is preserved on the gesture-triggers branch in
+case it is brought back later.
+
 * Settings import over ADB: the bundle applies from adb shell, gated like the in-app import (v24)
 
 The settings bundle the in-app import takes now also arrives over

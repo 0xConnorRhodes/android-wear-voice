@@ -19,20 +19,6 @@ object ClipStore {
     fun fileFor(context: Context, clipId: String): File =
         File(pendingDir(context), "$clipId.ogg")
 
-    /** Raise-to-talk clips are PCM WAV (WavClipWriter). */
-    fun wavFileFor(context: Context, clipId: String): File =
-        File(pendingDir(context), "$clipId.wav")
-
-    /** The clip file in whichever container exists, or null when the
-     * clip is already gone (uploaded and deleted). */
-    fun findClip(context: Context, clipId: String): File? {
-        val ogg = fileFor(context, clipId)
-        if (ogg.isFile) return ogg
-        val wav = wavFileFor(context, clipId)
-        if (wav.isFile) return wav
-        return null
-    }
-
     fun recordedAtFile(context: Context, clipId: String): File =
         File(pendingDir(context), "$clipId.recorded_at")
 

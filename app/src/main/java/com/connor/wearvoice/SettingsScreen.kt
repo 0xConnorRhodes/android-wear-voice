@@ -64,12 +64,9 @@ internal fun SettingsHomeScreen(
     serverBaseUrl: String?,
     startPattern: HapticPattern,
     endPattern: HapticPattern,
-    triggerMode: TriggerPrefs.Mode,
     interactive: Boolean,
-    onCycleTrigger: () -> Unit,
     onOpenServer: () -> Unit,
     onOpenCue: (CueKind) -> Unit,
-    onOpenDiagnostics: () -> Unit,
     onReset: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -87,16 +84,6 @@ internal fun SettingsHomeScreen(
             color = Color.White,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(bottom = 8.dp),
-        )
-        SettingsRow(
-            label = "Trigger",
-            summary = when (triggerMode) {
-                TriggerPrefs.Mode.TWIST -> "Twist to start and stop"
-                TriggerPrefs.Mode.RAISE -> "Raise wrist to talk"
-                TriggerPrefs.Mode.OFF -> "Off"
-            },
-            interactive = interactive,
-            onClick = onCycleTrigger,
         )
         SettingsRow(
             label = "Server",
@@ -117,12 +104,6 @@ internal fun SettingsHomeScreen(
             onClick = { onOpenCue(CueKind.END) },
         )
         SettingsRow(
-            label = "Diagnostics",
-            summary = "Raise counters and traces",
-            interactive = interactive,
-            onClick = onOpenDiagnostics,
-        )
-        SettingsRow(
             label = "Reset defaults",
             summary = "Both cues to Double",
             interactive = interactive,
@@ -133,113 +114,6 @@ internal fun SettingsHomeScreen(
             summary = "",
             interactive = interactive,
             onClick = onDone,
-        )
-    }
-}
-
-@Composable
-internal fun DiagnosticsScreen(
-    interactive: Boolean,
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    var counters by remember { mutableStateOf(Diagnostics.counters(context)) }
-    var tuning by remember { mutableStateOf(TuningPrefs.load(context)) }
-    var status by remember { mutableStateOf("") }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SettingsBackground)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "Diagnostics",
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        for (row in counters) {
-            Text(
-                text = row,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
-                modifier = Modifier.padding(vertical = 1.dp),
-            )
-        }
-        Text(
-            text = "Tuning: raise ${tuning.raiseThreshold}, " +
-                "window ${tuning.listeningWindowMs} ms, " +
-                "speech ${tuning.speechRms}-${tuning.speechCeilingRms}, " +
-                "swing x${tuning.speechSwingRatio}, " +
-                "silence ${tuning.silenceStopMs} ms, " +
-                "dictation ${tuning.dictationStopMs} ms after ${tuning.dictationArmMs} ms speech",
-            style = MaterialTheme.typography.bodySmall,
-            color = SelectedBlue,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Text(
-            text = "Twist: start ${tuning.twistStartGyro} rad/s, " +
-                "${tuning.twistAngleDeg} deg in ${tuning.twistWindowMs} ms, " +
-                "settle ${tuning.twistSettleGyro} rad/s, " +
-                "refractory ${tuning.twistRefractoryMs} ms, " +
-                "send after ${tuning.twistMinSpeechMs} ms speech",
-            style = MaterialTheme.typography.bodySmall,
-            color = SelectedBlue,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        if (status.isNotEmpty()) {
-            Text(
-                text = status,
-                style = MaterialTheme.typography.bodySmall,
-                color = SelectedBlue,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-        SettingsRow(
-            label = "Mark missed trigger",
-            summary = "A raise that did not arm just now",
-            interactive = interactive,
-            onClick = {
-                val tagged = Diagnostics.maybeTagMissed(context, "settings_marker")
-                if (!tagged) {
-                    Diagnostics.onMissed(context, "settings_marker")
-                    Diagnostics.event(context, "missed_marker", mapOf("recent_raise" to false))
-                    Diagnostics.persistWindow(context, "missed", "marker_no_recent_raise", emptyMap())
-                }
-                counters = Diagnostics.counters(context)
-                status = "Marked"
-            },
-        )
-        SettingsRow(
-            label = "Export traces",
-            summary = "Copy to Download (pull over ADB)",
-            interactive = interactive,
-            onClick = {
-                DiagnosticsReceiver.exportViaMediaStore(context)
-                status = "Exported to Download"
-            },
-        )
-        SettingsRow(
-            label = "Refresh",
-            summary = "",
-            interactive = interactive,
-            onClick = {
-                counters = Diagnostics.counters(context)
-                tuning = TuningPrefs.load(context)
-            },
-        )
-        SettingsRow(
-            label = "Back",
-            summary = "",
-            interactive = interactive,
-            onClick = onBack,
         )
     }
 }
