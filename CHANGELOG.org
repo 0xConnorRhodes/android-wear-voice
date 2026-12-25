@@ -1,4 +1,4 @@
-* Gesture triggers removed. Tap to record remains. (v26)
+* Gesture triggers removed. Tap to record remains. (v27)
 
 The raise to talk trigger and the wrist twist trigger are removed,
 along with the always on monitoring service that listened for them,
